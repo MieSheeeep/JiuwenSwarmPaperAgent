@@ -35,6 +35,25 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _relative_path(value):
+    """把本机绝对路径转为仓库根相对路径，避免报告泄露用户名与中文路径。"""
+    text = str(value)
+    try:
+        path = Path(text)
+        if path.is_absolute():
+            try:
+                return path.resolve().relative_to(ROOT.resolve()).as_posix()
+            except ValueError:
+                return '<external>/' + path.name
+    except (OSError, ValueError):
+        pass
+    return text.replace('\\', '/')
+
+
+def _command_view(script, arguments):
+    return ['python'] + [_relative_path(str(script))] + [_relative_path(item) for item in arguments]
+
+
 def _run(script, arguments, timeout=180):
     command = [sys.executable, str(script), *arguments]
     started = time.monotonic()
@@ -47,7 +66,7 @@ def _run(script, arguments, timeout=180):
                 payload = json.loads(proc.stdout)
             except ValueError:
                 payload = None
-        return {'command': [Path(command[0]).name] + [str(a) for a in arguments[1:]],
+        return {'command': _command_view(script, arguments),
                 'script': script.name, 'exit_code': proc.returncode,
                 'duration_sec': round(time.monotonic() - started, 3),
                 'stdout': proc.stdout[-4000:], 'stderr': proc.stderr[-2000:], 'payload': payload}
