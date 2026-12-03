@@ -113,6 +113,16 @@ python -m research generate --study pilot_pruning \
 
 有 `pdflatex` 时产出 `paper.pdf` 并触发 PDF 审计；缺失或失败时保留 TeX/图件，日志写入 `verification/pdflatex_error.log`，`pdf_compile_mode=fallback_tex_only`。
 
+### 7. 本地 Web 控制台（零外部依赖）
+
+```bash
+python -m research ui --port 8080
+```
+
+- 仅使用 Python 标准库与内嵌 HTML，不依赖 Node.js 或任何第三方框架。
+- 浏览器自动打开；`--no-browser` 关闭自动打开，端口被占用时自动回退并打印实际地址。
+- 提供环境自检、任务启动、11 阶段轨迹、四层质检看板与产物预览。
+
 ## 三、证据溯源与科学边界
 
 | 证据 | 位置 | 来源 | 边界 |

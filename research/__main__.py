@@ -29,7 +29,14 @@ def main():
     doctor.add_argument('--model')
     doctor.add_argument('--base-url')
     doctor.add_argument('--skip-api-probe', action='store_true')
+    ui = commands.add_parser('ui', help='Local zero-dependency web console')
+    ui.add_argument('--port', type=int, default=8080)
+    ui.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
+    if args.command == 'ui':
+        from research.ui_server import serve
+        serve(port=args.port, open_browser=not args.no_browser)
+        return
     if args.command == 'doctor':
         from research.runtime_probe import probe_runtime
         print(json.dumps(probe_runtime(model=args.model, base_url=args.base_url,
