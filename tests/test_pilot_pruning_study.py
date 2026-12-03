@@ -4,6 +4,8 @@ from itertools import product
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.offline_core
+
 
 def core():
     try:

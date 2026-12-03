@@ -6,6 +6,39 @@ from research.jsonl_ledger import read_jsonl
 from research.model_gateway import ModelGateway,BudgetExceeded,invocation_fingerprint
 
 
+class UsdBudgetGuard:
+    """美元预算的保守预留与结算；与 token hold 机制并存，互不替代。
+
+    调用前按估算成本预留，调用后按供应商 usage 结算。预留期间新调用被拒绝，
+    避免并发或长响应把总花费推过上限。
+    """
+
+    def __init__(self, limit_usd, spent_usd=0.0):
+        if limit_usd <= 0 or spent_usd < 0:
+            raise ValueError('Positive USD budget required')
+        self.limit_usd = float(limit_usd)
+        self.spent = float(spent_usd)
+        self.reserved = 0.0
+
+    def reserve(self, estimate_usd):
+        if estimate_usd < 0:
+            raise ValueError('Non-negative estimate required')
+        if self.spent + self.reserved + estimate_usd > self.limit_usd + 1e-12:
+            # 延迟导入避免 model_gateway → llm_gateway → spend_reservation 的循环。
+            from research.llm_gateway import BudgetExceeded as UsdBudgetExceeded
+            raise UsdBudgetExceeded('USD budget would be exceeded')
+        self.reserved += estimate_usd
+        return estimate_usd
+
+    def settle(self, reserved_usd, actual_usd):
+        self.reserved = max(0.0, self.reserved - reserved_usd)
+        self.spent += max(0.0, actual_usd)
+
+    def snapshot(self):
+        return {'limit_usd': self.limit_usd, 'spent_usd': round(self.spent, 8),
+                'reserved_usd': round(self.reserved, 8)}
+
+
 def load_reserves(directory,requests=None,calls=None):
     directory=Path(directory);path=directory/'admission_reserves.json'
     if not path.exists():return {}

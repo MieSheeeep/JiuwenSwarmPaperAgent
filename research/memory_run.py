@@ -10,10 +10,11 @@ import uuid
 from research.artifacts import digest, file_digest, save_json
 from research.memory_dataset import generate_tasks, score_memory_answer
 from research.model_gateway import ModelGateway, BudgetExceeded, UnknownSpend, InvocationContractError, read_jsonl
+from research.upstream_paths import upstream_module
 
 ROOT = Path(__file__).resolve().parents[1]
-MEMORY_PATH = ROOT / 'upstream/jiuwenswarm/agents/harness/common/versioned_memory.py'
-RAIL_PATH = ROOT / 'upstream/jiuwenswarm/agents/harness/common/rails/versioned_memory_rail.py'
+MEMORY_PATH = upstream_module('versioned_memory.py')
+RAIL_PATH = upstream_module('rails/versioned_memory_rail.py')
 POLICIES = ('full', 'recent', 'lexical', 'bm25', 'versioned', 'no_time', 'no_conflict', 'lexical_summary')
 SYSTEM = ('You answer from the supplied structured source records only. Follow QUERY METADATA and '
           'the temporal/conflict semantics. Do not guess missing or unresolved values. '

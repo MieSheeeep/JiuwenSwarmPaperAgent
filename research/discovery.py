@@ -3,11 +3,13 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+import re
 
 from research.artifacts import digest, file_digest, save_json, atomic_write, create_artifact
 from research.literature import ArxivClient
 from research.model_gateway import ModelGateway
 from research.experiment_protocol import ADAPTIVE_QA_PROTOCOL, validate_experiment_plan
+from research.workflow.routing import EXECUTORS, route
 
 SKILLS = Path(__file__).with_name('skills')
 STAGES = ('literature_review', 'question_formulation', 'experiment_design')
@@ -88,14 +90,20 @@ def validate_stage(stage, value, papers, selected_id=None, closest_papers=()):
             if not isinstance(value.get(key), list) or not value[key] or not all(_text(i) for i in value[key]):
                 raise ValueError('Missing experiment field: ' + key)
         cost = value.get('cost_controls', {})
-        if not isinstance(cost, dict) or any(type(cost.get(k)) is not int or cost[k] <= 0
-                for k in ('max_total_tokens', 'max_calls')): raise ValueError('Positive explicit experiment cost ceilings required')
+        offline = ((isinstance(value.get('protocol'), dict) and value['protocol'].get('offline') is True)
+                   or value.get('adapter') == 'implementation-required')
+        minimum = 0 if offline else 1
+        if not isinstance(cost, dict) or any(type(cost.get(k)) is not int or cost[k] < minimum
+                for k in ('max_total_tokens', 'max_calls')): raise ValueError('Explicit experiment cost ceilings required')
         if value.get('adapter') == 'structured-memory-v1':
             validate_handoff(value)
             if cost['max_total_tokens'] <= 20000 or cost['max_calls'] != 700:
                 raise ValueError('Registered memory runner requires >20000 tokens and max_calls=700')
         elif value.get('adapter') == 'adaptive-qa-v1':
             validate_experiment_plan(value)
+        elif value.get('adapter') in {item['adapter'] for item in EXECUTORS.values()}:
+            if not isinstance(value.get('protocol'), dict) or not value['protocol']:
+                raise ValueError('Executable plan requires a frozen protocol')
         elif value.get('adapter') != 'implementation-required' or not value.get('required_implementation'):
             raise ValueError('Unsupported adapter must identify required implementation')
     else: raise ValueError('Unknown research stage')
@@ -250,15 +258,175 @@ async def discover(directory, *, topic, query, max_total_tokens, config, count_t
         raise
 
 
+def load_literature_file(path):
+    """解析 JSON 或 Markdown 离线文献包；不联网、不调用模型。"""
+    path = Path(path)
+    if not path.is_file(): raise ValueError('Literature file not found: ' + str(path))
+    text = path.read_text(encoding='utf-8')
+    pack = json.loads(text) if path.suffix.lower() == '.json' else _markdown_pack(text)
+    if not isinstance(pack, dict): raise ValueError('Literature pack must be an object')
+    sources = pack.get('sources')
+    if not isinstance(sources, list) or len(sources) < 2:
+        raise ValueError('At least two literature sources required')
+    ids = set()
+    for source in sources:
+        if not isinstance(source, dict) or any(not _text(source.get(k)) for k in ('id', 'title', 'url', 'reading_scope')):
+            raise ValueError('Source requires id, title, url and reading_scope')
+        if source['id'] in ids: raise ValueError('Duplicate source id: ' + source['id'])
+        ids.add(source['id'])
+        if not isinstance(source.get('authors', []), (list, str)):
+            raise ValueError('Source authors must be a list or string')
+        abstract = source.get('abstract') or source.get('title') or ''
+        source.setdefault('chunks', [{'id': source['id'] + ':abstract', 'text': abstract}])
+    candidates = pack.get('candidates', [])
+    if not isinstance(candidates, list): raise ValueError('Candidates must be a list')
+    return {'schema': pack.get('schema', 'literature-pack/v1'),
+            'topic': pack.get('topic') or 'Offline literature review',
+            'sources': sources, 'candidates': candidates}
+
+
+def _markdown_pack(text):
+    topic = 'Offline literature review'; sources = []; current = None; buffer = []
+    for line in text.splitlines():
+        if line.startswith('# '):
+            topic = line[2:].strip()
+        elif line.startswith('## '):
+            if current: current['abstract'] = ' '.join(buffer).strip(); sources.append(current)
+            found = re.match(r'##\s*\[([^\]]+)\]\s*(.+)', line)
+            current = ({'id': found.group(1).strip(), 'title': found.group(2).strip(),
+                        'authors': [], 'published': '', 'url': '', 'reading_scope': 'abstract'}
+                       if found else None)
+            buffer = []
+        elif current is not None and line.strip().startswith('- '):
+            key, _, value = line.strip()[2:].partition(':')
+            key, value = key.strip().lower(), value.strip()
+            if key == 'authors': current[key] = [x.strip() for x in value.split(';') if x.strip()]
+            elif key in ('published', 'url', 'reading_scope'): current[key] = value
+        elif current is not None:
+            buffer.append(line.strip())
+    if current: current['abstract'] = ' '.join(buffer).strip(); sources.append(current)
+    return {'schema': 'literature-pack/v1', 'topic': topic, 'sources': sources}
+
+
+def _literature_review(sources):
+    notes = []
+    for source in sources:
+        text = source.get('abstract') or source.get('title') or ''
+        quote = text[:min(160, len(text))]
+        notes.append({'paper_id': source['id'],
+                      'method': 'abstract-level description only',
+                      'evaluation': 'not established from abstract',
+                      'limitations': 'abstract-only reading; full text not reviewed',
+                      'evidence': [{'chunk_id': source['id'] + ':abstract', 'quote': quote}]})
+    return {'papers': notes,
+            'comparison': 'Offline pack comparison at abstract level; no novelty claim is made.'}
+
+
+def _topic_candidates(pack):
+    from research.workflow.gates import TopicCandidate
+    rows = []
+    for index, item in enumerate(pack['candidates']):
+        rows.append(TopicCandidate(
+            id=str(item.get('candidate_id') or item.get('id') or 'c' + str(index + 1)),
+            title=item.get('title') or 'Untitled candidate',
+            hypothesis=item.get('hypothesis') or 'No hypothesis provided.',
+            theoretical_delta=item.get('theoretical_delta') or 'No substantive delta declared.',
+            prior_work_comparison=[], baseline_risk=item.get('baseline_risk') or 'Not assessed offline.',
+            feasibility_score=float(item.get('feasibility_score', 4.0)),
+            novelty_score=float(item.get('novelty_score', 4.0)),
+            significance_score=float(item.get('significance_score', 4.0)),
+            falsification_condition=item.get('falsification') or 'No gain over the registered baseline.',
+            metadata={'study': item.get('study'), 'keywords': item.get('keywords', []),
+                      'source_ids': item.get('source_ids', [])}))
+    if not rows: raise ValueError('Literature pack requires at least one candidate')
+    return rows
+
+
+def discover_offline(directory, *, literature_file, study=None):
+    """离线文献→问题→方案锦标赛→可执行路由；零模型调用、零网络访问。"""
+    directory = Path(directory); directory.mkdir(parents=True, exist_ok=True)
+    if any(directory.iterdir()): raise ValueError('New offline output directory must be empty')
+    pack = load_literature_file(literature_file)
+    sources, catalog = pack['sources'], pack['candidates']
+    from research.workflow.tournament import TopicTournament
+    tournament = TopicTournament.evaluate_pool(_topic_candidates(pack))
+    if not tournament.admitted or not tournament.winner:
+        raise ValueError('All candidates rejected by TopicGate: ' + tournament.summary)
+    selected = tournament.winner
+    decision = route(catalog, preferred_study=study, sources=sources)
+    by_id = {str(c.get('candidate_id') or c.get('id')): c for c in catalog}
+    chosen = by_id[selected.id]
+    known = [source['id'] for source in sources]
+    question = {'candidates': [], 'selected_id': selected.id}
+    for candidate in [selected] + tournament.alternatives:
+        item = by_id[candidate.id]
+        ids = [x for x in item.get('source_ids', []) if x in known]
+        for fallback in known:
+            if len(ids) >= 2: break
+            if fallback not in ids: ids.append(fallback)
+        question['candidates'].append({
+            'id': candidate.id, 'question': candidate.title,
+            'hypothesis': candidate.hypothesis,
+            'motivation': 'Deterministically derived from the offline literature pack; novelty unverified.',
+            'source_ids': ids, 'novelty_status': 'unverified',
+            'falsification': candidate.falsification_condition,
+            'verification_query': 'offline:not-run'})
+    plan = {'candidate_id': selected.id, 'source_ids': chosen.get('source_ids') or known[:2],
+            'adapter': decision['adapter'] or 'implementation-required',
+            'protocol': decision['protocol'] or {},
+            'data_split': 'Frozen offline datasets; no tuning on test splits',
+            'baselines': ['registered offline executor baseline'],
+            'metrics': ['registered offline metrics'],
+            'ablations': ['remove the proposed decision mechanism'],
+            'falsification': selected.falsification_condition,
+            'cost_controls': {'max_total_tokens': 0, 'max_calls': 0},
+            'analysis': 'Deterministic offline analysis over saved result rows',
+            'pilot': 'Offline execution-health pilot before the frozen study',
+            'limitations': ['Offline literature is abstract-level', 'Novelty remains unverified'],
+            'required_implementation': (decision.get('method_program') or {}).get('required_implementation', [])}
+    review = _literature_review(sources)
+    validate_stage('literature_review', review, sources)
+    validate_stage('question_formulation', question, sources)
+    validate_stage('experiment_design', plan, sources, selected.id)
+    closest = {'status': 'not_run_offline', 'papers': []}
+    handoff = {'status': 'registered_protocol_ready' if decision['routing_status'] == 'executable' else 'implementation_required',
+               'adapter': plan['adapter'], 'plan_sha256': digest(plan), 'experiments_executed': False,
+               'novelty_status': 'unverified', 'routing_status': decision['routing_status']}
+    bundle = {'sources': sources, 'literature_review': review, 'question_formulation': question,
+              'experiment_design': plan, 'closest_work': closest, 'handoff': handoff}
+    artifacts = {'sources.json': sources, 'literature_review.json': review,
+                 'question_formulation.json': question, 'experiment_design.json': plan,
+                 'closest_work.json': closest, 'handoff.json': handoff}
+    hashes = {}
+    for name, value in artifacts.items():
+        save_json(directory / name, value); hashes[name] = file_digest(directory / name)
+    routing_name = 'protocol.json' if decision['routing_status'] == 'executable' else 'method_program.json'
+    save_json(directory / routing_name, decision['protocol'] or decision['method_program'])
+    atomic_write(directory / 'REPORT.md', report(bundle)); hashes['REPORT.md'] = file_digest(directory / 'REPORT.md')
+    save_json(directory / 'state.json', {'status': 'completed', 'artifact_hashes': hashes,
+              'resources': {'calls': 0, 'tokens': 0}, 'routing_status': decision['routing_status'],
+              'routing_artifact': routing_name})
+    return {**bundle, 'routing': decision, 'routing_status': decision['routing_status'],
+            'routing_artifact': routing_name, 'directory': str(directory)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--topic', required=True)
-    parser.add_argument('--query', required=True, help='Official arXiv search query')
+    parser.add_argument('--topic')
+    parser.add_argument('--query', help='Official arXiv search query')
     parser.add_argument('--output', required=True)
-    parser.add_argument('--max-total-tokens', type=int, required=True)
+    parser.add_argument('--max-total-tokens', type=int)
     parser.add_argument('--paper-limit', type=int, default=6)
     parser.add_argument('--config-dir')
+    parser.add_argument('--literature-file', help='Offline JSON/Markdown literature pack')
+    parser.add_argument('--study', choices=tuple(EXECUTORS))
     args = parser.parse_args()
+    if args.literature_file:
+        result = discover_offline(args.output, literature_file=args.literature_file, study=args.study)
+        print(json.dumps({'routing_status': result['routing_status'], 'handoff': result['handoff']}, ensure_ascii=False))
+        return
+    if not args.topic or not args.query or not args.max_total_tokens:
+        parser.error('--topic, --query and --max-total-tokens are required without --literature-file')
     from baseline.runtime import read_model_config, token_count
     result = asyncio.run(discover(args.output, topic=args.topic, query=args.query,
         max_total_tokens=args.max_total_tokens, paper_limit=args.paper_limit,

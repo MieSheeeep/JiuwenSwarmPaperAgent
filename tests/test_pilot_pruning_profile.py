@@ -1,5 +1,7 @@
 import pytest
 
+pytestmark = pytest.mark.offline_core
+
 
 def test_manuscript_rejects_unknown_reference():
     from research.workflow.pilot_pruning_profile import validate_manuscript

@@ -7,9 +7,13 @@ import unittest
 from types import SimpleNamespace
 import sys
 import types
+import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'upstream/jiuwenswarm/agents/harness/common/versioned_memory.py'
+from _paths import ROOT, resolve_upstream
+
+pytestmark = pytest.mark.offline_core
+
+SOURCE = resolve_upstream('versioned_memory.py', 'rails/versioned_memory.py')
 
 def load_memory():
     spec = importlib.util.spec_from_file_location('isolated_versioned_memory', SOURCE)

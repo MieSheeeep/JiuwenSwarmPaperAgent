@@ -2,7 +2,13 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-MODULE = Path(__file__).resolve().parents[1] / 'upstream/jiuwenswarm/agents/harness/common/context_budget.py'
+import pytest
+
+from _paths import resolve_upstream
+
+pytestmark = pytest.mark.offline_core
+
+MODULE = resolve_upstream('context_budget.py', 'rails/context_budget_rail.py')
 
 
 class BaselineTests(unittest.TestCase):
