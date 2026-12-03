@@ -7,7 +7,11 @@ from types import SimpleNamespace
 import tempfile
 import unittest
 
+import pytest
+
 from research.artifacts import digest, file_digest, save_json
+
+pytestmark = pytest.mark.offline_core
 
 
 def fixture_rows():

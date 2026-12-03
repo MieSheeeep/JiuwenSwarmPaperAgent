@@ -166,25 +166,45 @@ class PilotPruningStudy:
         for path,sha in frozen.items():
             if not Path(path).is_file() or file_digest(path)!=sha:raise ValueError('Frozen artifact changed: '+path)
 
+    def _local_datasets(self):
+        """Offline cache: ``datasets/pilot_pruning/<name>.npz`` from frozen public data."""
+        cache=Path(__file__).resolve().parents[2]/'datasets/pilot_pruning'
+        expected={'breast_cancer':(569,30),'wine':(178,13),'spambase':(4601,57),'magic':(19020,10)}
+        if not all((cache/(name+'.npz')).is_file() for name in expected):return None
+        items=[];paths=[]
+        for name,shape in expected.items():
+            with np.load(cache/(name+'.npz'),allow_pickle=False) as data:x,y=data['x'],data['y']
+            if list(x.shape)!=list(shape) or len(y)!=shape[0] or not np.isfinite(x).all():
+                raise ValueError('Unexpected offline dataset: '+name)
+            path=self.data/(name+'.npz');np.savez_compressed(path,x=x,y=y)
+            paths.append(path)
+            items.append({'name':name,'path':str(path),
+                          'source':'local offline cache datasets/pilot_pruning/'+name+'.npz','shape':list(x.shape)})
+        return items,paths
+
     def prepare(self):
         if self.manifest_path.exists():
             manifest=json.loads(self.manifest_path.read_text(encoding='utf-8'));self.verify_files(manifest['files']);return manifest
         self.data.mkdir(parents=True,exist_ok=True);items=[];paths=[]
-        for name,loader in [('breast_cancer',load_breast_cancer),('wine',load_wine)]:
-            d=loader();path=self.data/(name+'.npz');np.savez_compressed(path,x=d.data,y=d.target)
-            paths.append(path);items.append({'name':name,'path':str(path),'source':'sklearn bundled '+name,'shape':list(d.data.shape)})
-        for name,identifier,archive,member,shape in [('spambase',94,'spambase.zip','spambase.data',(4601,57)),('magic',159,'magic+gamma+telescope.zip','magic04.data',(19020,10))]:
-            url=f'https://archive.ics.uci.edu/static/public/{identifier}/{archive}';raw_path=self.data/archive
-            if not raw_path.exists():
-                with urlopen(Request(url,headers={'User-Agent':'JiuwenResearch/1.0'}),timeout=90) as response:raw=response.read(20000000)
-                raw_path.write_bytes(raw)
-            with ZipFile(BytesIO(raw_path.read_bytes())) as z:
-                text=z.read(member).decode('utf-8')
-            a=np.genfromtxt(BytesIO(text.encode()),delimiter=',',dtype=str);x=a[:,:-1].astype(float)
-            y=(a[:,-1]=='g').astype(int) if name=='magic' else a[:,-1].astype(int)
-            if x.shape!=shape or not np.isfinite(x).all():raise ValueError('Unexpected public dataset: '+name)
-            path=self.data/(name+'.npz');np.savez_compressed(path,x=x,y=y);paths.extend([raw_path,path])
-            items.append({'name':name,'path':str(path),'source':url,'raw_path':str(raw_path),'raw_sha256':file_digest(raw_path),'shape':list(x.shape)})
+        offline=self._local_datasets()
+        if offline is not None:
+            items,paths=offline
+        else:
+            for name,loader in [('breast_cancer',load_breast_cancer),('wine',load_wine)]:
+                d=loader();path=self.data/(name+'.npz');np.savez_compressed(path,x=d.data,y=d.target)
+                paths.append(path);items.append({'name':name,'path':str(path),'source':'sklearn bundled '+name,'shape':list(d.data.shape)})
+            for name,identifier,archive,member,shape in [('spambase',94,'spambase.zip','spambase.data',(4601,57)),('magic',159,'magic+gamma+telescope.zip','magic04.data',(19020,10))]:
+                url=f'https://archive.ics.uci.edu/static/public/{identifier}/{archive}';raw_path=self.data/archive
+                if not raw_path.exists():
+                    with urlopen(Request(url,headers={'User-Agent':'JiuwenResearch/1.0'}),timeout=90) as response:raw=response.read(20000000)
+                    raw_path.write_bytes(raw)
+                with ZipFile(BytesIO(raw_path.read_bytes())) as z:
+                    text=z.read(member).decode('utf-8')
+                a=np.genfromtxt(BytesIO(text.encode()),delimiter=',',dtype=str);x=a[:,:-1].astype(float)
+                y=(a[:,-1]=='g').astype(int) if name=='magic' else a[:,-1].astype(int)
+                if x.shape!=shape or not np.isfinite(x).all():raise ValueError('Unexpected public dataset: '+name)
+                path=self.data/(name+'.npz');np.savez_compressed(path,x=x,y=y);paths.extend([raw_path,path])
+                items.append({'name':name,'path':str(path),'source':url,'raw_path':str(raw_path),'raw_sha256':file_digest(raw_path),'shape':list(x.shape)})
         manifest={'datasets':items,'files':self.freeze_files(paths),'sklearn_version':sklearn.__version__,
           'seeds':list(SEEDS),'split':{'train':.6,'test':.4,'stratified':True,'seeds':list(SEEDS)},
           'methods':list(POLICIES),'metrics':['p_go','p_no_go','p_defer','ci_coverage','false_go_probability','false_prune_probability'],

@@ -8,9 +8,10 @@ import uuid
 logging.disable(logging.CRITICAL)
 
 from research.model_gateway import InvocationContractError
+from research.upstream_paths import upstream_module
 
 ROOT = Path(__file__).resolve().parents[1]
-RAIL_PATH = ROOT / 'upstream/jiuwenswarm/agents/harness/common/rails/frozen_messages_rail.py'
+RAIL_PATH = upstream_module('rails/frozen_messages_rail.py')
 _rail_module = None
 
 

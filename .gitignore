@@ -57,3 +57,6 @@ Thumbs.db
 /output/framework_*/
 /output/trial_*/
 /research/workflow/missingness_study/data/
+
+# Generated paper runs (large; regenerate with python -m research generate).
+/output/runs/

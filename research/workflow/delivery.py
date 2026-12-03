@@ -3,9 +3,56 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import uuid
 from zipfile import ZipFile,ZIP_DEFLATED
 from research.artifacts import atomic_write,file_digest,save_json
+
+
+def compile_pdf(output_dir, *, timeout=180, simulate=None):
+    """可选 pdflatex 编译；失败时保留 TeX 与图件并记录错误日志，绝不中断流程。"""
+    output = Path(output_dir)
+    tex = output / 'paper.tex'
+    if not tex.is_file():
+        return {'mode': 'fallback_tex_only', 'code': 'tex_missing', 'reason': 'paper.tex not found'}
+    if simulate == 'latex':
+        return {'mode': 'fallback_tex_only', 'code': 'simulated_latex_failure',
+                'reason': 'simulated pdflatex failure'}
+    executable = shutil.which('pdflatex')
+    if not executable:
+        return {'mode': 'fallback_tex_only', 'code': 'pdflatex_unavailable',
+                'reason': 'pdflatex not found in PATH'}
+    logs = []
+    returncode = 0
+    try:
+        for _ in range(2):
+            proc = subprocess.run([executable, '-no-shell-escape', '-interaction=nonstopmode',
+                                   '-halt-on-error', '-disable-installer', 'paper.tex'],
+                                  cwd=output, capture_output=True, text=True, encoding='utf-8',
+                                  timeout=timeout)
+            logs.append((proc.stdout or '') + (proc.stderr or ''))
+            returncode = proc.returncode
+            if returncode:
+                break
+    except Exception as error:
+        verification = output / 'verification'
+        verification.mkdir(parents=True, exist_ok=True)
+        (verification / 'pdflatex_error.log').write_text(type(error).__name__ + ': ' + str(error),
+                                                         encoding='utf-8')
+        return {'mode': 'fallback_tex_only', 'code': 'pdflatex_failed',
+                'reason': type(error).__name__ + ': ' + str(error),
+                'log': 'verification/pdflatex_error.log'}
+    if returncode:
+        verification = output / 'verification'
+        verification.mkdir(parents=True, exist_ok=True)
+        (verification / 'pdflatex_error.log').write_text('\n'.join(logs), encoding='utf-8')
+        return {'mode': 'fallback_tex_only', 'code': 'pdflatex_failed',
+                'reason': 'pdflatex returned ' + str(returncode),
+                'log': 'verification/pdflatex_error.log'}
+    if not (output / 'paper.pdf').is_file():
+        return {'mode': 'fallback_tex_only', 'code': 'pdf_missing',
+                'reason': 'pdflatex returned 0 but paper.pdf is absent'}
+    return {'mode': 'compiled_pdf', 'pdf': str(output / 'paper.pdf')}
 
 
 def inspect_pdf(pdf, output):

@@ -13,6 +13,8 @@ from pathlib import Path
 import re
 import time
 
+from research.upstream_paths import upstream_module
+
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_ID = 'Xenova/all-MiniLM-L6-v2'
 MODEL_REVISION = '751bff37182d3f1213fa05d7196b954e230abad9'
@@ -26,8 +28,7 @@ MODEL_SHA256 = {
     'config.json': '7135149f7cffa1a573466c6e4d8423ed73b62fd2332c575bf738a0d033f70df7',
 }
 DEFAULT_MODEL_DIR = ROOT / 'sources/model_cache/all-MiniLM-L6-v2' / MODEL_REVISION
-_spec = importlib.util.spec_from_file_location('_frozen_retrieval_source', ROOT /
-    'upstream/jiuwenswarm/agents/harness/common/versioned_memory.py')
+_spec = importlib.util.spec_from_file_location('_frozen_retrieval_source', upstream_module('versioned_memory.py'))
 _source = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_source)
 
