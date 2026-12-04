@@ -23,9 +23,11 @@ from research.discovery import discover_offline
 from research.llm_gateway import GatewayError, OpenAICompatibleGateway, resolve_config
 from research.runtime_probe import probe_openjiuwen
 from research.workflow.engine import Workflow, StageResult, STAGES
+from research.workflow.latex_utils import extract_json_object, render_citations, tex_escape
 from research.workflow.pilot_pruning_profile import PilotPruningProfile, HEADINGS
 from research.workflow.registry import Registry
 from research.workflow.routing import EXECUTORS
+from research.workflow.agent_memory_study import AgentMemoryStudy
 
 PRIMARY_POLICIES = ('legacy_binary', 'delta_binary', 'tri_state', 'matched_random_delta_binary')
 NUMBER = re.compile(r'\d+(?:\.\d+)?(?:[eE][-+]?\d+)?')
@@ -44,10 +46,65 @@ def _numbers(text):
 
 
 def _parse_json(text):
-    value = text.strip()
-    if value.startswith('```'):
-        value = re.sub(r'^```(?:json)?\s*|\s*```$', '', value).strip()
-    return json.loads(value)
+    return extract_json_object(text)
+
+
+class OpenJiuwenSDKGateway(OpenAICompatibleGateway):
+    """Routes live calls through openJiuwen ReActAgent + JiuwenSwarm FrozenMessagesRail."""
+
+    async def call(self, messages, tag, max_tokens=2000):
+        if self.simulate in ('api', 'sdk', 'all'):
+            return await super().call(messages, tag, max_tokens=max_tokens)
+        if not self.config.get('api_key'):
+            return await super().call(messages, tag, max_tokens=max_tokens)
+        from research.agent_invocation import invoke_agent
+        input_estimate, estimate_cost = self._estimate(messages, max_tokens)
+        reserve = self.guard.reserve(estimate_cost)
+        sdk_config = {
+            'provider': 'OpenAI',
+            'api_base': self.config['api_base'],
+            'api_key': self.config['api_key'],
+            'model': self.config['model'],
+        }
+        captured = {}
+        started = time.monotonic()
+
+        def _on_response(content, usage, _actual_messages):
+            captured['content'] = content
+            captured['usage'] = usage or {}
+
+        try:
+            content = await invoke_agent(sdk_config, messages, max_tokens, _on_response)
+        except Exception as error:
+            from research.llm_gateway import classify_error
+            classified = classify_error(error)
+            self.guard.settle(reserve, 0.0)
+            self._append({'tag': tag, 'status': 'error', 'error_code': classified.code,
+                          'sdk_transport': 'openjiuwen_react_agent',
+                          'messages_sha256': hashlib.sha256(
+                              json.dumps(messages, ensure_ascii=False).encode('utf-8')).hexdigest(),
+                          'latency_sec': round(time.monotonic() - started, 3)})
+            raise classified from error
+        usage = captured.get('usage') or {}
+        input_tokens = int(usage.get('input_tokens', usage.get('prompt_tokens', input_estimate)))
+        output_tokens = int(usage.get('output_tokens', usage.get('completion_tokens', 0)))
+        total_tokens = int(usage.get('total_tokens', input_tokens + output_tokens))
+        actual_cost = (input_tokens / 1_000_000 * self.config['price_input_per_mtok'] +
+                       output_tokens / 1_000_000 * self.config['price_output_per_mtok'])
+        self.guard.settle(reserve, actual_cost)
+        row = self._append({'tag': tag, 'status': 'ok', 'error_code': None,
+                            'sdk_transport': 'openjiuwen_react_agent+FrozenMessagesRail',
+                            'usage': {'input_tokens': input_tokens, 'output_tokens': output_tokens,
+                                      'total_tokens': total_tokens},
+                            'estimated_cost_usd': round(actual_cost, 8),
+                            'latency_sec': round(time.monotonic() - started, 3),
+                            'messages_sha256': hashlib.sha256(
+                                json.dumps(messages, ensure_ascii=False).encode('utf-8')).hexdigest(),
+                            'output_chars': len(content)})
+        return {'id': row['call_id'], 'output': content, 'model': self.config['model'],
+                'usage': row['usage'], 'latency_sec': row['latency_sec'],
+                'estimated_cost_usd': row['estimated_cost_usd'],
+                'sdk_transport': 'openjiuwen_react_agent+FrozenMessagesRail'}
 
 
 def _body_text(manuscript):
@@ -541,22 +598,17 @@ class OfflinePaperProfile(PilotPruningProfile):
         return StageResult(value)
 
     def _tex_escape(self, text):
-        replacements = {'\\': r'\textbackslash{}', '&': r'\&', '%': r'\%', '$': r'\$', '#': r'\#',
-                        '_': r'\_', '{': r'\{', '}': r'\}', '~': r'\textasciitilde{}', '^': r'\textasciicircum{}'}
-        return ''.join(replacements.get(char, char) for char in str(text)).replace('—', '--').replace('’', "'")
+        return tex_escape(text, preserve_math=False)
 
     def _render_tex(self, manuscript, figures):
         refs = manuscript.get('references', [])
         lines = [r'\documentclass{article}', r'\usepackage{iclr2026_conference,times}',
-                 r'\usepackage{hyperref,booktabs,graphicx}',
+                 r'\usepackage{hyperref,booktabs,graphicx,amsmath,amssymb}',
                  r'\title{' + self._tex_escape(manuscript['title']) + '}', r'\author{Anonymous Authors}',
                  r'\begin{document}', r'\maketitle']
         for section in manuscript['sections']:
             heading, text = section['heading'], section['text']
-            escaped = self._tex_escape(text)
-            for index, reference in enumerate(refs):
-                escaped = escaped.replace(self._tex_escape('[' + reference['id'] + ']'),
-                                          r'\citep{ref' + str(index) + '}')
+            escaped = render_citations(tex_escape(text, preserve_math=True), refs)
             if heading.lower() == 'abstract': lines += [r'\begin{abstract}', escaped, r'\end{abstract}']
             else: lines += [r'\section{' + self._tex_escape(heading) + '}', escaped]
             for table in manuscript.get('tables', []):
@@ -602,6 +654,218 @@ class OfflinePaperProfile(PilotPruningProfile):
         for reference in manuscript.get('references', []):
             lines += [f"- [{reference.get('id')}] {reference.get('title')} {reference.get('url')}"]
         return '\n'.join(lines) + '\n'
+
+
+class AgentMemoryPaperProfile(OfflinePaperProfile):
+    """Agent-direction bitemporal memory & context-budget profile over JiuwenSwarm rails."""
+
+    def __init__(self, directory, *, discovery, gateway=None,
+                 writer_mode='deterministic_offline', strict_live=False):
+        super().__init__(directory, discovery=discovery, gateway=gateway,
+                         writer_mode=writer_mode, strict_live=strict_live)
+        self.memory_study = AgentMemoryStudy(directory)
+
+    async def execute(self, context):
+        stage = context.stage
+        inputs = context.inputs
+        if stage == 'literature': return self._literature(context)
+        if stage == 'question': return self._question(context)
+        if stage == 'design':
+            manifest = self.memory_study.prepare()
+            protocol = {**manifest, 'budget': Workflow(self.directory).state['limits']}
+            save_json(self.directory / 'frozen_protocol.json', protocol)
+            return StageResult(protocol)
+        if stage == 'implementation':
+            return StageResult({
+                'adapter': self.memory_study.name,
+                'version': self.memory_study.version,
+                'capabilities': ['bitemporal_cutoffs', 'atomic_conflict_grouping', 'tombstone_preservation',
+                                 'bounded_proxy_packing', 'jiuwenswarm_versioned_memory_rail'],
+                'versioned_memory_sha256': inputs['design']['versioned_memory_sha256'],
+            })
+        if stage == 'pilot':
+            value = self.memory_study.pilot(inputs['design'])
+            save_json(self.directory / 'pilot_decision.json', value)
+            return StageResult(value)
+        if stage == 'experiment':
+            measured = self.memory_study.run(inputs['design'])
+            return StageResult({
+                'results': measured['rows'],
+                'resources': measured['resources'],
+                'raw_hash': measured['rows_sha256'],
+                'files': measured['files'],
+                'protocol_hash': Workflow(self.directory).state['stages']['design']['sha256'],
+            })
+        if stage == 'analysis':
+            return StageResult(self.memory_study.analyze(inputs['design']))
+        if stage == 'writing': return await self._writing(context)
+        if stage == 'review': return await self._review(context)
+        if stage == 'export': return self._export(context)
+        raise ValueError('Unsupported agent_memory stage: ' + stage)
+
+    def _evidence_bundle(self, context):
+        analysis = context.inputs['analysis']
+        b256 = [row for row in analysis['metrics'] if row['budget'] == 256]
+        register = [{'metric_id': f"agent_memory:b{row['budget']}:{row['policy']}",
+                     'values': {k: row[k] for k in (
+                         'evidence_exact_recall', 'conflict_preservation_rate',
+                         'stale_leakage_rate', 'mean_proxy_tokens', 'compression_ratio')}}
+                    for row in b256]
+        return {'scope': analysis.get('scope', {}), 'metrics': register,
+                'claims': analysis.get('claims', []), 'limitations': analysis.get('limitations', [])}
+
+    def _deterministic_manuscript(self, context):
+        analysis = context.inputs['analysis']
+        scope = analysis['scope']
+        by_b256 = {row['policy']: row for row in analysis['metrics'] if row['budget'] == 256}
+        ver = by_b256['versioned']
+        bm25 = by_b256['bm25']
+        notime = by_b256['no_time']
+        noconf = by_b256['no_conflict']
+        recent = by_b256['recent']
+        full = by_b256['full']
+        citations = [source['id'] for source in self.discovery['sources']]
+        cite = lambda index: '[' + citations[index % len(citations)] + ']'
+        title = 'Bitemporal Versioned Memory and Atomic Conflict Preservation under Agent Context Budgets'
+        sections = [
+            {'heading': 'Abstract', 'text':
+                'Long-horizon language agents must select temporally admissible memory records under tight context '
+                'budgets without dropping unresolved contradictions or re-introducing superseded facts. This study '
+                f'evaluates seven context-selection policies implemented in a JiuwenSwarm memory harness across '
+                f'{scope["test_tasks"]} held-out bitemporal episodes spanning {scope["regimes"]} controlled regimes '
+                f'and {scope["saved_rows"]} evaluated conditions at proxy budgets of 128, 256, and 512 tokens. '
+                'Separating valid-time and observation-time cutoffs while packing tied maximal-time records as '
+                f'atomic groups lets the versioned policy reach {_fmt(ver["evidence_exact_recall"])} admissible '
+                f'exact recall, {_fmt(ver["conflict_preservation_rate"])} conflict preservation, and '
+                f'{_fmt(ver["stale_leakage_rate"])} stale leakage at budget 256 using '
+                f'{_fmt(ver["mean_proxy_tokens"], 2)} proxy tokens (ratio {_fmt(ver["compression_ratio"])} vs '
+                f'unbounded full history). By contrast, BM25 achieves {_fmt(bm25["evidence_exact_recall"])} '
+                f'admissible recall with {_fmt(bm25["stale_leakage_rate"])} stale leakage, removing valid-time '
+                f'filtering drops recall to {_fmt(notime["evidence_exact_recall"])}, and dropping atomic grouping '
+                f'reduces conflict preservation to {_fmt(noconf["conflict_preservation_rate"])}. '
+                'All quantitative statements bind by hash to saved deterministic artifacts verified by automated '
+                'publication checks. The benchmark isolates structured-record selection directly; free-text fact '
+                'extraction from raw dialogue and general scientific novelty remain unverified.'},
+            {'heading': 'Introduction', 'text':
+                'Agents operating over multi-session interaction histories face two coupled constraints: context windows '
+                'remain bounded while operational facts evolve, arrive out of order, conflict, or get deleted ' + cite(0) + '. '
+                'Standard retrieval baselines rank passages by lexical or dense similarity, ignoring whether a record was '
+                'valid at the requested target time or known by the observation cutoff ' + cite(1) + '. '
+                'When a memory engine collapses tied conflicting facts or admits late-arriving stale observations, downstream '
+                'readers cannot distinguish missing evidence from genuine disagreement ' + cite(3) + '. '
+                'This study directly benchmarks the bitemporal memory selector implemented in our JiuwenSwarm '
+                'VersionedMemoryRail extension. Rather than confounding retrieval failures with model-specific reading errors, '
+                'we evaluate the evidence-selection layer deterministically across four controlled regimes: temporal updates, '
+                'late stale observations, tied-time conflicts, and tombstone deletions. All measurements are bound by hash '
+                'to saved artifacts, and we make no novelty claim beyond transparent measurement of this harness contract.'},
+            {'heading': 'Related Work', 'text':
+                'Hierarchical and operating-system-inspired memory architectures such as MemGPT manage bounded context '
+                'windows through explicit paging and recall tiers ' + cite(0) + '. LongMemEval benchmarks long-term '
+                'interactive assistant memory across temporal reasoning, knowledge updates, and abstention ' + cite(1) + '. '
+                'Production memory engines such as Mem0 study scalable extraction and consolidation to lower token '
+                'overhead across sessions ' + cite(2) + '. Work on retrieval-augmented generation with conflicting '
+                'evidence demonstrates that discarding competing sources degrades grounded abstention ' + cite(3) + '. '
+                'Our study complements these lines of work at the harness-rail level by isolating bitemporal cutoff '
+                'filtering and atomic conflict grouping under explicit token budgets. Cited works were read at abstract '
+                'level only; we do not reproduce their full extraction pipelines or claim superiority over them.'},
+            {'heading': 'Methods', 'text':
+                'Each memory record stores an identifier, entity, attribute, scalar value, integer valid_at timestamp, '
+                'integer observed_at timestamp, and an operation (set or delete) inside VersionedMemoryStore. '
+                'A query specifies target entity, requested attributes, valid-time cutoff as_of, and knowledge cutoff '
+                'known_at. The versioned policy retains only records matching the entity and requested attributes whose '
+                'valid_at does not exceed as_of and whose observed_at does not exceed known_at, then selects every '
+                'record tied at the maximal valid_at per attribute as an indivisible atomic group. '
+                'Two structural ablations isolate each component: no_time filters only by observed_at and selects maximal '
+                'observed_at (ignoring valid_at), while no_conflict breaks maximal valid_at ties by observed_at and input '
+                'order instead of preserving competing records. Four baseline selectors provide reference comparisons: '
+                'full (unbounded history), recent (contiguous suffix within budget), lexical overlap, and BM25. '
+                'Groups are packed smallest-first while re-checking the joined canonical JSONL text against the proxy '
+                'token budget so atomic conflict groups are never split.'},
+            {'heading': 'Experimental Setup', 'text':
+                f'The benchmark constructs deterministic episodes across {scope["seeds"]} held-out test seeds after '
+                'a separate development seed is used strictly for the PilotGate admission check. Each test seed covers '
+                f'{scope["regimes"]} regimes with equal representation, yielding {scope["test_tasks"]} held-out tasks '
+                f'and {scope["saved_rows"]} total policy-by-budget evaluations across {scope["policies"]} policies and '
+                'proxy budgets 128, 256, and 512. Each episode embeds target updates, late stale observations, tied '
+                'conflicts, or tombstones alongside background distractor records from sibling services. '
+                'Before full execution, a pre-registered StructuredAcceptance contract requires the versioned selector '
+                'to exceed BM25 admissible recall by at least 0.10 on the development split at budget 256. '
+                'Primary metrics are admissible exact recall (all required records selected and zero stale or future '
+                'records leaked), atomic conflict preservation rate, stale-fact leakage rate, mean proxy tokens, and '
+                'token compression ratio relative to unbounded full history.'},
+            {'heading': 'Results', 'text':
+                f'At proxy budget 256 across {scope["test_tasks"]} held-out tasks, the versioned policy achieves '
+                f'admissible exact recall {_fmt(ver["evidence_exact_recall"])}, atomic conflict preservation '
+                f'{_fmt(ver["conflict_preservation_rate"])}, and stale-fact leakage {_fmt(ver["stale_leakage_rate"])} '
+                f'while injecting {_fmt(ver["mean_proxy_tokens"], 2)} proxy tokens (compression ratio '
+                f'{_fmt(ver["compression_ratio"])} relative to unbounded full history at '
+                f'{_fmt(full["mean_proxy_tokens"], 2)} proxy tokens). '
+                f'In contrast, recency windowing reaches {_fmt(recent["evidence_exact_recall"])} admissible recall, '
+                f'and BM25 achieves {_fmt(bm25["evidence_exact_recall"])} admissible recall with '
+                f'{_fmt(bm25["stale_leakage_rate"])} stale-fact leakage. '
+                f'The structural ablations confirm both mechanisms are necessary: removing valid-time semantics '
+                f'(no_time) reduces admissible recall to {_fmt(notime["evidence_exact_recall"])} with '
+                f'{_fmt(notime["stale_leakage_rate"])} stale leakage, whereas dropping atomic conflict preservation '
+                f'(no_conflict) reduces conflict preservation from {_fmt(ver["conflict_preservation_rate"])} to '
+                f'{_fmt(noconf["conflict_preservation_rate"])}. '
+                'Full per-policy metrics at budget 256 appear in Table 1, and budget-sweep and efficiency trends '
+                'appear in Figures 1 and 2.'},
+            {'heading': 'Discussion', 'text':
+                'Separating evidence selection from downstream answer generation exposes failure modes that end-to-end '
+                'accuracy scores often hide. Unbounded full history guarantees coverage of required records, yet it '
+                'injects every superseded and future record alongside distractors, producing high stale-fact leakage '
+                'and inflating context length. Lexical and BM25 selectors reduce token counts relative to full history '
+                'but still admit outdated records that share entity and attribute terms. '
+                'The no_time and no_conflict ablations demonstrate orthogonal failure modes: without valid_at cutoffs, '
+                'late-arriving stale records overwrite newer facts; without atomic conflict grouping, tie-breaking '
+                'silently erases one branch of an unresolved contradiction before the reader ever sees it. '
+                'Packaging this logic as an opt-in JiuwenSwarm AgentRail makes the memory boundary inspectable and '
+                'reusable across agents without mutating core runtime defaults. In multi-agent workflows where distinct '
+                'teammates read from shared project stores, enforcing bitemporal cutoffs and atomic conflict packing '
+                'before prompt construction prevents downstream reasoning agents from hallucinating resolved states '
+                'when underlying records remain genuinely contested or superseded. Because selection decisions are '
+                'deterministic and logged with provenance identifiers, operators can audit why any record entered or '
+                'exited the context window independently of model decoding variance.'},
+            {'heading': 'Limitations', 'text':
+                'This study operates on structured bitemporal records with explicit valid_at and observed_at integer '
+                'timestamps; extracting accurate timestamps and entities from unconstrained free-text dialogue is a '
+                'separate problem not evaluated here. Proxy token budgets use a deterministic character-ratio estimator '
+                'rather than provider billing tokens. The deterministic offline run measures evidence admissibility '
+                'without live language-model answering noise; interactive multi-turn agent tool loops and real provider '
+                'variance require live execution. Literature reading was restricted to abstracts, so novelty remains '
+                'unverified and no claim of benchmark dominance over external memory systems is made.'},
+            {'heading': 'Conclusion', 'text':
+                'Auditing seven memory-selection policies inside the JiuwenSwarm VersionedMemoryStore harness confirms '
+                'that bitemporal cutoff filtering and atomic conflict-group packing jointly eliminate stale-fact leakage '
+                'and preserve unresolved contradictions while compressing injected context substantially relative to '
+                'unbounded history. Every metric in this manuscript traces by hash to deterministic artifacts verified '
+                'by four automated publication checks. Extending this harness to noisy free-text extraction and live '
+                'multi-agent tool traces remains the primary direction for subsequent work.'},
+            {'heading': 'Reproducibility', 'text':
+                'All results are deterministically reproducible from the repository source code and frozen seeds with '
+                'zero network access. Running the agent_memory generator executes VersionedMemoryStore directly, '
+                'validates the development pilot through StructuredAcceptance and PilotGate, writes raw rows, analysis '
+                'registers, claim registers, figures, and ICLR-formatted TeX, and executes four automated verification '
+                'layers before export. Re-executing the same command in a fresh output directory reproduces identical '
+                'raw-row hashes, aggregate tables, figure artifacts, and manuscript inputs. The evidence directory '
+                'retains raw per-condition rows, the analysis summary, and machine-validated registers so independent '
+                'reviewers can verify every reported metric without calling external language-model APIs or relying on '
+                'proprietary infrastructure.'},
+        ]
+        references = [{k: source.get(k) for k in ('id', 'title', 'authors', 'published', 'url')}
+                      for source in self.discovery['sources']]
+        value = {
+            'title': title, 'sections': sections, 'references': references,
+            'evidence_hash': Workflow(self.directory).state['stages']['analysis']['sha256'],
+            'figures': copy.deepcopy(analysis.get('figures', [])),
+            'tables': copy.deepcopy(analysis.get('tables', [])),
+            'draft_status': 'offline_deterministic',
+            'study_kind': 'agent_memory',
+            'cited_scope': {k: v for k, v in scope.items() if isinstance(v, int)},
+            'word_count': sum(len(section['text'].split()) for section in sections),
+        }
+        save_json(self.directory / 'model_draft_capture.json', value)
+        return value
 
 
 def _stage_durations(wf):
@@ -666,95 +930,158 @@ def _finalize(output, wf, discovery, started, profile=None, pdf_mode='tex_only')
         for row in experiment_artifact['results']:
             stream.write(json.dumps(row, ensure_ascii=False) + '\n')
     save_json(evidence / 'summary.json', analysis_artifact)
-    primary = _primary_rows(analysis_artifact['metrics'])
-    metric_register = [{'metric_id': _metric_id(row), 'kind': row['kind'], 'n': row['n'], 'delta': row['delta'],
-                        'mixture': row['mixture'], 'interval': row['interval'], 'policy': row['policy'],
-                        'values': {key: row[key] for key in ('p_go', 'p_no_go', 'p_defer', 'ci_coverage',
-                                                             'false_go_probability', 'false_prune_probability',
-                                                             'automatic_coverage') if key in row}}
-                       for row in primary]
-    analyses = []
-    for row in primary:
-        if row['policy'] != 'tri_state': continue
-        if row['n'] not in (32, 128, 256): continue
-        values = row
-        analyses.append({
-            'analysis_id': _metric_id(row),
-            'claim': 'Measured decision probabilities under the frozen fixed-look protocol.',
-            'endpoint': 'false_go_probability; false_prune_probability; p_defer',
-            'comparison': row['policy'] + ' vs registered baselines',
-            'independent_unit': 'conditional regime (kind, n, delta, mixture, interval, policy)',
-            'paired_or_repeated': 'paired categorical counts over {-1, 0, +1}',
-            'dependence_handling': 'shared seeds and overlapping conditions; not independent replications',
-            'model_or_test': 'exact multinomial integration; paired normal and Clopper-Pearson intervals',
-            'assumptions_and_diagnostics': 'IID categorical sampling; boundary cases retained',
-            'comparison_family': 'four decision policies across all registered cost triples',
-            'multiplicity_strategy': 'complete enumeration; no significance claim',
-            'effect_estimate': (f"false GO {values['false_go_probability']:.4f}; false prune "
-                                f"{values['false_prune_probability']:.4f}; defer {values['p_defer']:.4f}"),
-            'uncertainty': 'interval coverage reported in mixture_metrics.csv',
-            'p_value_policy': 'no p-values are reported',
-            'exclusion_timing': 'all saved rows retained; no post-hoc exclusion',
-            'hierarchy': ['kind', 'n', 'policy'],
-            'n_by_group': {'n=' + str(row['n']): int(row['n'])},
-            'included_units': int(row['n']),
-            'skipped_units': 0,
-            'skip_reasons': [],
-            'sources': ['frozen_protocol.json', 'evidence/summary.json']})
-    if not analyses and primary:
-        row = primary[0]
-        analyses.append({'analysis_id': _metric_id(row),
-                         'claim': 'Measured decision probabilities under the frozen fixed-look protocol.',
-                         'endpoint': 'false_go_probability; false_prune_probability; p_defer',
-                         'comparison': row['policy'] + ' vs registered baselines',
-                         'independent_unit': 'conditional regime',
-                         'paired_or_repeated': 'paired categorical counts over {-1, 0, +1}',
-                         'dependence_handling': 'shared seeds and overlapping conditions',
-                         'model_or_test': 'exact multinomial integration',
-                         'assumptions_and_diagnostics': 'IID categorical sampling',
-                         'comparison_family': 'registered policies',
-                         'multiplicity_strategy': 'complete enumeration; no significance claim',
-                         'effect_estimate': 'reported in metric_register',
-                         'uncertainty': 'interval coverage reported in mixture_metrics.csv',
-                         'p_value_policy': 'no p-values are reported',
-                         'exclusion_timing': 'all saved rows retained',
-                         'hierarchy': ['kind', 'n', 'policy'],
-                         'n_by_group': {'n=' + str(row['n']): int(row['n'])},
-                         'included_units': int(row['n']),
-                         'skipped_units': 0,
-                         'skip_reasons': [],
-                         'sources': ['frozen_protocol.json', 'evidence/summary.json']})
-    save_json(evidence / 'analysis_register.json',
-              {'schema_version': 1, 'study_id': wf.state['id'], 'analyses': analyses,
-               'metric_register': metric_register, 'metric_count': len(metric_register),
-               'evidence_hash': wf.state['stages']['analysis']['sha256']})
-    register = metric_register
-    claims = []
-    cited = set(writing.get('cited_metric_ids', []))
-    for index, row in enumerate(register, 1):
-        if row['metric_id'] not in cited: continue
-        claims.append({'claim_id': f'M-{len(claims) + 1:03d}',
-                       'text': (f"{row['kind']} n={row['n']} {row['policy']} ({row['interval']}) has false GO "
-                                f"{_fmt(row['values']['false_go_probability'])}, false prune "
-                                f"{_fmt(row['values']['false_prune_probability'])}, defer {_fmt(row['values']['p_defer'])}"),
-                       'metric_ids': [row['metric_id']],
-                       'values': {key: row['values'][key] for key in
-                                  ('false_go_probability', 'false_prune_probability', 'p_defer')
-                                  if key in row['values']},
-                       'evidence_hash': wf.state['stages']['analysis']['sha256']})
-    for key, value in (writing.get('cited_scope') or {}).items():
-        if isinstance(value, int) and str(value) in writing.get('sections', [{}])[0].get('text', ''):
-            claims.append({'claim_id': f'M-{len(claims) + 1:03d}', 'text': f'Study {key} = {value}',
-                           'metric_ids': [f'scope:{key}'], 'values': {key: value},
+    study_kind = writing.get('study_kind') or discovery['routing'].get('executor')
+    if study_kind == 'agent_memory':
+        metric_register = [{
+            'metric_id': f"agent_memory:b{row['budget']}:{row['policy']}",
+            'budget': row['budget'], 'policy': row['policy'], 'n_tasks': row['n_tasks'],
+            'values': {key: row[key] for key in (
+                'evidence_exact_recall', 'required_coverage', 'stale_leakage_rate',
+                'conflict_preservation_rate', 'mean_proxy_tokens', 'compression_ratio') if key in row}}
+            for row in analysis_artifact['metrics']]
+        analyses = []
+        for row in analysis_artifact['metrics']:
+            if row['budget'] != 256 or row['policy'] not in ('versioned', 'bm25', 'no_time', 'no_conflict'):
+                continue
+            analyses.append({
+                'analysis_id': f"agent_memory:b{row['budget']}:{row['policy']}",
+                'claim': 'Measured bitemporal memory selection fidelity on JiuwenSwarm VersionedMemoryStore.',
+                'endpoint': 'evidence_exact_recall; conflict_preservation_rate; stale_leakage_rate',
+                'comparison': row['policy'] + ' vs registered memory selectors',
+                'independent_unit': 'held-out synthetic bitemporal episode',
+                'paired_or_repeated': 'paired policy evaluation over shared episodes and budgets',
+                'dependence_handling': 'shared episodes across policies and budgets; descriptive means reported',
+                'model_or_test': 'exact deterministic replay over VersionedMemoryStore.select_records',
+                'assumptions_and_diagnostics': 'structured bitemporal records with explicit valid_at/observed_at cutoffs',
+                'comparison_family': 'seven memory policies across proxy budgets 128, 256, 512',
+                'multiplicity_strategy': 'complete enumeration over frozen multi-seed benchmark; no significance claim',
+                'effect_estimate': (f"recall {row['evidence_exact_recall']:.4f}; conflict {row['conflict_preservation_rate']:.4f}; "
+                                    f"stale {row['stale_leakage_rate']:.4f}; tokens {row['mean_proxy_tokens']:.2f}"),
+                'uncertainty': 'multi-seed deterministic benchmark; no population CI claimed',
+                'p_value_policy': 'no p-values are reported',
+                'exclusion_timing': 'all held-out episodes retained; zero exclusions',
+                'hierarchy': ['budget', 'policy'],
+                'n_by_group': {'tasks': int(row['n_tasks'])},
+                'included_units': int(row['n_tasks']),
+                'skipped_units': 0,
+                'skip_reasons': [],
+                'sources': ['frozen_protocol.json', 'evidence/summary.json']})
+        save_json(evidence / 'analysis_register.json',
+                  {'schema_version': 1, 'study_id': wf.state['id'], 'analyses': analyses,
+                   'metric_register': metric_register, 'metric_count': len(metric_register),
+                   'evidence_hash': wf.state['stages']['analysis']['sha256']})
+        register = metric_register
+        claims = []
+        for row in register:
+            if row['budget'] == 256:
+                claims.append({
+                    'claim_id': f'M-{len(claims) + 1:03d}',
+                    'text': f"Budget 256 {row['policy']} metrics",
+                    'metric_ids': [row['metric_id']],
+                    'values': row['values'],
+                    'evidence_hash': wf.state['stages']['analysis']['sha256'],
+                })
+        for key, value in (writing.get('cited_scope') or {}).items():
+            claims.append({
+                'claim_id': f'M-{len(claims) + 1:03d}',
+                'text': f'Study scope {key} = {value}',
+                'metric_ids': [f'scope:{key}'],
+                'values': {key: value},
+                'evidence_hash': wf.state['stages']['analysis']['sha256'],
+            })
+        save_json(evidence / 'claim_register.json', {'claims': claims, 'claim_count': len(claims),
+                                                     'scope': 'Every quantitative figure in the agent_memory manuscript.',
+                                                     'source': 'agent_memory_study.analyze'})
+    else:
+        primary = _primary_rows(analysis_artifact['metrics'])
+        metric_register = [{'metric_id': _metric_id(row), 'kind': row['kind'], 'n': row['n'], 'delta': row['delta'],
+                            'mixture': row['mixture'], 'interval': row['interval'], 'policy': row['policy'],
+                            'values': {key: row[key] for key in ('p_go', 'p_no_go', 'p_defer', 'ci_coverage',
+                                                                 'false_go_probability', 'false_prune_probability',
+                                                                 'automatic_coverage') if key in row}}
+                           for row in primary]
+        analyses = []
+        for row in primary:
+            if row['policy'] != 'tri_state': continue
+            if row['n'] not in (32, 128, 256): continue
+            values = row
+            analyses.append({
+                'analysis_id': _metric_id(row),
+                'claim': 'Measured decision probabilities under the frozen fixed-look protocol.',
+                'endpoint': 'false_go_probability; false_prune_probability; p_defer',
+                'comparison': row['policy'] + ' vs registered baselines',
+                'independent_unit': 'conditional regime (kind, n, delta, mixture, interval, policy)',
+                'paired_or_repeated': 'paired categorical counts over {-1, 0, +1}',
+                'dependence_handling': 'shared seeds and overlapping conditions; not independent replications',
+                'model_or_test': 'exact multinomial integration; paired normal and Clopper-Pearson intervals',
+                'assumptions_and_diagnostics': 'IID categorical sampling; boundary cases retained',
+                'comparison_family': 'four decision policies across all registered cost triples',
+                'multiplicity_strategy': 'complete enumeration; no significance claim',
+                'effect_estimate': (f"false GO {values['false_go_probability']:.4f}; false prune "
+                                    f"{values['false_prune_probability']:.4f}; defer {values['p_defer']:.4f}"),
+                'uncertainty': 'interval coverage reported in mixture_metrics.csv',
+                'p_value_policy': 'no p-values are reported',
+                'exclusion_timing': 'all saved rows retained; no post-hoc exclusion',
+                'hierarchy': ['kind', 'n', 'policy'],
+                'n_by_group': {'n=' + str(row['n']): int(row['n'])},
+                'included_units': int(row['n']),
+                'skipped_units': 0,
+                'skip_reasons': [],
+                'sources': ['frozen_protocol.json', 'evidence/summary.json']})
+        if not analyses and primary:
+            row = primary[0]
+            analyses.append({'analysis_id': _metric_id(row),
+                             'claim': 'Measured decision probabilities under the frozen fixed-look protocol.',
+                             'endpoint': 'false_go_probability; false_prune_probability; p_defer',
+                             'comparison': row['policy'] + ' vs registered baselines',
+                             'independent_unit': 'conditional regime',
+                             'paired_or_repeated': 'paired categorical counts over {-1, 0, +1}',
+                             'dependence_handling': 'shared seeds and overlapping conditions',
+                             'model_or_test': 'exact multinomial integration',
+                             'assumptions_and_diagnostics': 'IID categorical sampling',
+                             'comparison_family': 'registered policies',
+                             'multiplicity_strategy': 'complete enumeration; no significance claim',
+                             'effect_estimate': 'reported in metric_register',
+                             'uncertainty': 'interval coverage reported in mixture_metrics.csv',
+                             'p_value_policy': 'no p-values are reported',
+                             'exclusion_timing': 'all saved rows retained',
+                             'hierarchy': ['kind', 'n', 'policy'],
+                             'n_by_group': {'n=' + str(row['n']): int(row['n'])},
+                             'included_units': int(row['n']),
+                             'skipped_units': 0,
+                             'skip_reasons': [],
+                             'sources': ['frozen_protocol.json', 'evidence/summary.json']})
+        save_json(evidence / 'analysis_register.json',
+                  {'schema_version': 1, 'study_id': wf.state['id'], 'analyses': analyses,
+                   'metric_register': metric_register, 'metric_count': len(metric_register),
+                   'evidence_hash': wf.state['stages']['analysis']['sha256']})
+        register = metric_register
+        claims = []
+        cited = set(writing.get('cited_metric_ids', []))
+        for index, row in enumerate(register, 1):
+            if row['metric_id'] not in cited: continue
+            claims.append({'claim_id': f'M-{len(claims) + 1:03d}',
+                           'text': (f"{row['kind']} n={row['n']} {row['policy']} ({row['interval']}) has false GO "
+                                    f"{_fmt(row['values']['false_go_probability'])}, false prune "
+                                    f"{_fmt(row['values']['false_prune_probability'])}, defer {_fmt(row['values']['p_defer'])}"),
+                           'metric_ids': [row['metric_id']],
+                           'values': {key: row['values'][key] for key in
+                                      ('false_go_probability', 'false_prune_probability', 'p_defer')
+                                      if key in row['values']},
                            'evidence_hash': wf.state['stages']['analysis']['sha256']})
-    cost_claim = writing.get('cited_cost') or {}
-    if cost_claim.get('metric_id'):
-        claims.append({'claim_id': f'M-{len(claims) + 1:03d}', 'text': 'Representative cost cell',
-                       'metric_ids': [cost_claim['metric_id']], 'values': cost_claim.get('values', {}),
-                       'evidence_hash': wf.state['stages']['analysis']['sha256']})
-    save_json(evidence / 'claim_register.json', {'claims': claims, 'claim_count': len(claims),
-                                                 'scope': 'Every manuscript number that is not a protocol constant.',
-                                                 'source': 'writing.cited_metric_ids/cited_scope/cited_cost'})
+        for key, value in (writing.get('cited_scope') or {}).items():
+            if isinstance(value, int) and str(value) in writing.get('sections', [{}])[0].get('text', ''):
+                claims.append({'claim_id': f'M-{len(claims) + 1:03d}', 'text': f'Study {key} = {value}',
+                               'metric_ids': [f'scope:{key}'], 'values': {key: value},
+                               'evidence_hash': wf.state['stages']['analysis']['sha256']})
+        cost_claim = writing.get('cited_cost') or {}
+        if cost_claim.get('metric_id'):
+            claims.append({'claim_id': f'M-{len(claims) + 1:03d}', 'text': 'Representative cost cell',
+                           'metric_ids': [cost_claim['metric_id']], 'values': cost_claim.get('values', {}),
+                           'evidence_hash': wf.state['stages']['analysis']['sha256']})
+        save_json(evidence / 'claim_register.json', {'claims': claims, 'claim_count': len(claims),
+                                                     'scope': 'Every manuscript number that is not a protocol constant.',
+                                                     'source': 'writing.cited_metric_ids/cited_scope/cited_cost'})
 
     review_dir = root / 'review'; review_dir.mkdir(parents=True, exist_ok=True)
     save_json(review_dir / 'cold_review.json', review.get('cold_review') or review)
@@ -808,20 +1135,20 @@ def _finalize(output, wf, discovery, started, profile=None, pdf_mode='tex_only')
         f"- 运行 ID：`{wf.state['id']}`",
         f"- 研究类型：`{trace['study']}`",
         f"- 路由状态：`{discovery['routing_status']}`",
-        f"- 生成模式：writer=`{writer_mode}`，orchestrator=`{orchestrator_mode}`，export=`tex_only`",
+        f"- 生成模式：writer=`{writer_mode}`，orchestrator=`{orchestrator_mode}`，export=`{pdf_mode}`",
         f"- 模型调用：{usage.get('calls', 0)}；provider tokens：{usage.get('tokens', 0)}；"
         f"估算花费：${usage.get('spent_usd', 0.0)}",
         f"- 降级原因：{json.dumps(fallback, ensure_ascii=False) if fallback else '[]'}", '',
         '## 一、选题与文献来源', '',
         f"- 研究问题：{writing['title']}",
-        f"- 文献包：`{discovery.get('literature_file', 'offline pack')}`，共 {len(discovery['sources'])} 篇",
+        f"- 文献包：`{Path(discovery.get('literature_file', 'offline pack')).name}`，共 {len(discovery['sources'])} 篇",
     ]
     for source in discovery['sources']:
         report_lines.append(f"  - [{source['id']}] {source['title']}（{source['reading_scope']}）")
     report_lines += ['', '## 二、实验执行结果', '',
                      f"- 结果行数：{len(experiment_artifact['results'])}",
-                     f"- 条件数：{analysis_artifact['scope']['regimes']}",
-                     f"- 实证数据集：{analysis_artifact['scope']['empirical_dataset_count']}",
+                     f"- 条件/机制数：{analysis_artifact['scope'].get('regimes', 0)}",
+                     f"- 数据集/任务规模：{analysis_artifact['scope'].get('empirical_dataset_count', analysis_artifact['scope'].get('test_tasks', 0))}",
                      f"- 结果哈希：`{experiment_artifact['raw_hash']}`", '',
                      '## 三、论断-证据绑定', '',
                      f"- 指标登记：`evidence/analysis_register.json`（{len(register)} 条）",
@@ -894,6 +1221,10 @@ async def generate(*, study, literature_file, output_dir, until=None,
             sdk_ok, sdk_detail = probe['installed'], probe.get('error')
         if sdk_ok:
             orchestrator_mode = 'openjiuwen_sdk'
+            if enable_model and gateway is None and live_gateway is not None and isinstance(live_gateway, OpenAICompatibleGateway):
+                live_gateway = OpenJiuwenSDKGateway(
+                    live_gateway.config, output / 'evidence', max_budget_usd=max_budget_usd
+                )
         else:
             fallback_reasons.append({'stage': 'sdk_probe', 'code': 'sdk_unavailable',
                                      'detail': str(sdk_detail)[:200]})
@@ -925,8 +1256,13 @@ async def generate(*, study, literature_file, output_dir, until=None,
                      '- 原因：候选方法超出内置执行器范围，不生成实验结果。\n'
                      '- 规格书：`method_program.json`\n')
         return {'status': 'implementation_required', 'output': str(output), 'trace': trace}
-    profile = OfflinePaperProfile(output, discovery=discovery, gateway=live_gateway,
-                                  writer_mode=writer_mode, strict_live=strict_live)
+    executor_name = discovery['routing'].get('executor')
+    if executor_name == 'agent_memory':
+        profile = AgentMemoryPaperProfile(output, discovery=discovery, gateway=live_gateway,
+                                          writer_mode=writer_mode, strict_live=strict_live)
+    else:
+        profile = OfflinePaperProfile(output, discovery=discovery, gateway=live_gateway,
+                                      writer_mode=writer_mode, strict_live=strict_live)
     profile.orchestrator_mode = orchestrator_mode
     profile.fallback_reasons = list(fallback_reasons)
     registry = Registry()

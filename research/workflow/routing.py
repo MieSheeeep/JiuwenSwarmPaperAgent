@@ -7,6 +7,13 @@ implementation_required，输出可执行规格书，绝不虚构实验结果。
 from datetime import datetime, timezone
 
 EXECUTORS = {
+    'agent_memory': {
+        'adapter': 'agent-memory-bitemporal-v1',
+        'profile': 'research.paper_agent:AgentMemoryPaperProfile',
+        'protocol_file': 'agent_memory_protocol.json',
+        'keywords': ('agent_memory', 'bitemporal', 'versioned', 'tombstone', 'context_budget'),
+        'capability': 'bitemporal agent memory & context-budget evaluation over JiuwenSwarm VersionedMemoryStore',
+    },
     'pilot_pruning': {
         'adapter': 'pilot-pruning-audit-v1',
         'profile': 'research.workflow.pilot_pruning_profile:PilotPruningProfile',

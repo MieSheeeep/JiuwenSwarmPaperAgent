@@ -60,14 +60,34 @@ class SkillPack:
                 'system_sha256':digest(system),
                 'files':{p:self.manifest['files'][p] for p in paths}})
 
-    def instructions(self, tag, project):
+    @staticmethod
+    def _condense(text, max_chars=4000):
+        """Trim verbose narrative beyond max_chars while preserving headings and rules."""
+        if not max_chars or len(text) <= max_chars:
+            return text
+        lines = text.splitlines()
+        kept = []
+        used = 0
+        for line in lines:
+            # Always keep markdown headings and compact rules until budget is hit.
+            if used + len(line) + 1 <= max_chars - 120:
+                kept.append(line)
+                used += len(line) + 1
+            elif line.lstrip().startswith('#'):
+                kept.append(line)
+        kept.append('[Condensed from verified pinned resource to control prompt token cost.]')
+        return '\n'.join(kept)
+
+    def instructions(self, tag, project, *, compact=True, max_chars_per_file=4000):
         paths = self.resources(tag)
         if not paths:
             return ''
-        # Verify on every use, including resumed runs; no silent fallback to missing skills.
-        texts = [self.read(path) for path in paths]
+        # Verify full upstream bytes on every use, including resumed runs; no silent fallback.
+        raw_texts = [self.read(path) for path in paths]
+        texts = [self._condense(t, max_chars_per_file) for t in raw_texts] if compact else raw_texts
         record = {'repository':self.manifest['repository'], 'commit':self.manifest['commit'],
-                  'tag':tag, 'files':{p:self.manifest['files'][p] for p in paths}}
+                  'tag':tag, 'compact':bool(compact),
+                  'files':{p:self.manifest['files'][p] for p in paths}}
         save_json(Path(project)/'skill_usage'/(digest(record)+'.json'), record)
         return ('\nResearch skill guidance (local pinned resources):\n'+
                 '\n'.join(f'--- {path} ---\n{text}' for path, text in zip(paths, texts))+

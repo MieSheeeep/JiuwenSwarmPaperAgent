@@ -117,8 +117,13 @@ class Workflow:
             sources = self.artifact('literature')['payload']['sources']
             if not payload['source_ids'] or not set(payload['source_ids']) <= {s['id'] for s in sources}:
                 raise ValueError('Question references unknown literature')
-        if stage == 'pilot' and type(payload['passed']) is not bool:
-            raise ValueError('Pilot passed must be boolean')
+        if stage == 'pilot':
+            if type(payload['passed']) is not bool:
+                raise ValueError('Pilot passed must be boolean')
+            if payload.get('decision') == 'pivot':
+                pivot_target = payload.get('pivot_target', 'design')
+                if pivot_target not in STAGES[1:6]:
+                    raise ValueError('Pilot pivot target must be a pre-experiment stage: ' + str(pivot_target))
         if stage == 'experiment' and payload['protocol_hash'] != self.state['stages']['design']['sha256']:
             raise ValueError('Experiment must bind frozen design artifact')
         if stage == 'experiment' and not self.artifact('pilot')['payload']['passed']:
@@ -182,6 +187,8 @@ class Workflow:
                            diagnostics=result.payload.get('diagnostics', []))
             elif decision == 'pivot':
                 pivot_target = result.payload.get('pivot_target', 'design')
+                if pivot_target not in STAGES[1:6]:
+                    raise ValueError('Pilot pivot target must be a pre-experiment stage: ' + str(pivot_target))
                 if self.state['revisions'] >= self.state['limits']['revisions']:
                     self.state['status'] = 'revision_limit'
                     self._save('revision_limit', reason='pilot pivot limit reached')
@@ -268,7 +275,9 @@ class Workflow:
                 result = await value if inspect.isawaitable(value) else value
                 if not isinstance(result, StageResult): raise ValueError('Executor must return StageResult')
                 self.accept(stage,result)
-                (self.directory/'active.json').unlink()
+                active_file = self.directory / 'active.json'
+                if active_file.exists():
+                    active_file.unlink()
             except Exception as error:
                 if self.state['status'] != 'budget_exceeded':
                     self.state['status'] = 'needs_input'

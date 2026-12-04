@@ -1,6 +1,7 @@
 """Shared model-agent loop with stage-specific prompts and registered tools."""
 import json
 from .engine import REQUIRED, StageResult, STAGES
+from .latex_utils import extract_json_object
 
 ROLES = {
     'literature': 'Search real papers, read sources and compare methods and limitations. Record reading_scope. Cite only returned sources.',
@@ -42,10 +43,14 @@ class AgentExecutor:
             usage=response['usage']
             if type(usage.get('total_tokens')) is not int or usage['total_tokens']<0:
                 raise ValueError('Model backend returned unknown usage')
-            used['calls']+=1;used['tokens']+=usage['total_tokens']
+            accounted=response.get('accounted_usage')
+            if isinstance(accounted,dict) and type(accounted.get('calls')) is int and type(accounted.get('tokens')) is int:
+                used['calls']+=accounted['calls'];used['tokens']+=accounted['tokens']
+            else:
+                used['calls']+=1;used['tokens']+=usage['total_tokens']
             if any(used[k]>context.remaining[k] for k in used):
                 raise ValueError('Stage budget exhausted; reconcile backend ledger')
-            raw=response['output'];action=json.loads(raw)
+            raw=response['output'];action=extract_json_object(raw)
             messages.append({'role':'assistant','content':raw})
             atomic_write(context.directory/('traces/'+context.stage+'.json'),json.dumps(messages,ensure_ascii=False,indent=2))
             if action.get('action')=='final':return StageResult(action['payload'],usage=used)
@@ -72,7 +77,8 @@ class JiuwenBackend:
             limits=Workflow(context.directory).state['limits']
             self.gateways[key]=ModelGateway(read_model_config(self.config_dir),context.directory/'model_ledger',
                 max_total_tokens=limits['tokens'],max_calls=limits['calls'],
-                wall_seconds=3600,count_tokens=token_count)
+                wall_seconds=limits.get('wall_seconds',3600),count_tokens=token_count,
+                wall_clock_mode='active')
         gateway=self.gateways[key]
         before=gateway.totals()
         output_limit=(3500 if step=='writing/patch' else

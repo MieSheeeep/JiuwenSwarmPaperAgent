@@ -161,6 +161,7 @@ class MissingnessStudy:
             'protocol_note':'Selections made from validation only, before test scores; timing excludes fitting and is one run, not an end-to-end speed benchmark.'}
 
     def pilot(self,design):
+        from .acceptance import StructuredAcceptance
         from .gates import PilotGate
         self.check(design);item=design['datasets'][-1];data=np.load(self.directory/item['path'],allow_pickle=False)
         fields,selection=self.fit(data,SPLITS[0])
@@ -180,18 +181,24 @@ class MissingnessStudy:
             'diagnostics':{'scope':'Yacht train/validation probe','candidates':len(selection['names']),
                            'train_rows':len(fields['train']),'validation_rows':len(fields['val'])}
         }
-        acceptance={
-            'min_delta':0.01,
-            'metric_direction':'lower_is_better',
-            'out_of_pool_domination_margin':0.05
-        }
-        decision=PilotGate.evaluate(probe,acceptance,allow_pivot=False)
+        contract=StructuredAcceptance(
+            target_metric='mse',
+            metric_direction='lower_is_better',
+            min_delta=0.01,
+            baseline_method='clean',
+            strong_baseline_reference='HistGradientBoosting',
+            out_of_pool_domination_margin=0.05,
+            require_ci_positive=False,
+            allow_pivot=False,
+        )
+        decision=PilotGate.evaluate(probe,contract.to_dict(),allow_pivot=contract.allow_pivot)
         return {
             'passed':decision.passed,
             'decision':decision.decision,
             'reason':decision.reason,
             'metrics':decision.metrics,
-            'diagnostics':decision.diagnostics
+            'diagnostics':decision.diagnostics,
+            'acceptance_contract':contract.to_dict(),
         }
 
     def run(self,design):

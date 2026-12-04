@@ -9,24 +9,37 @@ import re
 import time
 import uuid
 
-import tiktoken
 import yaml
-from dotenv import dotenv_values
+try:
+    import tiktoken
+except ImportError:
+    tiktoken = None
+try:
+    from dotenv import dotenv_values
+except ImportError:
+    def dotenv_values(_path):
+        return {}
 
 ROOT = Path(__file__).resolve().parents[1]
-logging.disable(logging.CRITICAL)
-ENCODER = tiktoken.get_encoding('cl100k_base')
+ENCODER = tiktoken.get_encoding('cl100k_base') if tiktoken is not None else None
 
 
 def load_source(relative, name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'upstream/jiuwenswarm' / relative)
+    target = ROOT / 'upstream/jiuwenswarm' / relative
+    if not target.exists():
+        from research.upstream_paths import upstream_module
+        stripped = relative.removeprefix('agents/harness/common/')
+        target = upstream_module(stripped)
+    spec = importlib.util.spec_from_file_location(name, target)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def token_count(text):
-    return len(ENCODER.encode(text))
+    if ENCODER is not None:
+        return len(ENCODER.encode(text, disallowed_special=()))
+    return max(1, len(re.findall(r'\w+|[^\w\s]', str(text)))) if text else 0
 
 
 def read_model_config(config_dir=None):
@@ -72,9 +85,13 @@ class ModelRuntime:
 
     def make_request(self, max_tokens):
         from openjiuwen.core.foundation.llm import ModelRequestConfig
-        return ModelRequestConfig(model=self.config['model'],temperature=0,top_p=1,
-                                  max_tokens=max_tokens,
-                                  extra_body={'thinking':{'type':'disabled'}})
+        kwargs = {'model': self.config['model'], 'temperature': 0, 'top_p': 1, 'max_tokens': max_tokens}
+        model = str(self.config.get('model') or '').lower()
+        if self.config.get('extra_body') is not None:
+            kwargs['extra_body'] = self.config['extra_body']
+        elif self.config.get('disable_thinking') or model.startswith(('deepseek-flash', 'deepseek-reasoner')):
+            kwargs['extra_body'] = {'thinking': {'type': 'disabled'}}
+        return ModelRequestConfig(**kwargs)
 
     def append_call(self, row):
         self.calls.append(row)
@@ -110,7 +127,9 @@ class ModelRuntime:
                 {'role':'user','content':f'Question: {question}\nHistory:\n{text}'}
             ], f'{task["id"]}/{policy}/summary',384)
             # Explicit deterministic post-limit; its estimate is not provider usage.
-            return ENCODER.decode(ENCODER.encode(result)[:256])
+            if ENCODER is not None:
+                return ENCODER.decode(ENCODER.encode(result, disallowed_special=())[:256])
+            return ' '.join(result.split()[:256])
         agent_start = time.perf_counter()
         def record_answer(response, messages):
             self.record_response(response,messages,f'{task["id"]}/{policy}/answer',time.perf_counter()-agent_start)

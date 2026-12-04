@@ -7,6 +7,7 @@
 
 from openjiuwen.harness.rails.security import PermissionInterruptRail
 from jiuwenswarm.agents.harness.common.rails.context_budget_rail import ContextBudgetRail
+from jiuwenswarm.agents.harness.common.rails.frozen_messages_rail import FrozenMessagesRail
 from jiuwenswarm.agents.harness.common.rails.versioned_memory_rail import VersionedMemoryRail
 from jiuwenswarm.agents.harness.common.rails.avatar_rail import AvatarPromptRail
 from jiuwenswarm.agents.harness.common.rails.browser_task_prompt_rail import (
@@ -27,6 +28,7 @@ from jiuwenswarm.agents.harness.common.rails.stream_event_rail import JiuSwarmSt
 
 __all__ = [
     "ContextBudgetRail",
+    "FrozenMessagesRail",
     "VersionedMemoryRail",
     "JiuSwarmStreamEventRail",
     "MultimodalImageRail",

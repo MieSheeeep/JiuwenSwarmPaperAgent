@@ -169,8 +169,9 @@ class PilotPruningProfile(ConnectedProfile):
         paper=self.directory/'workspace/paper';tex=paper/'paper.tex'
         source=tex.read_text(encoding='utf-8').replace(r'\maketitle',r'\maketitle'+'\n'+r'\fancyhead[L]{Exploratory research report -- fixed-look pilot audit}')
         tex.write_text(source,encoding='utf-8')
+        from .latex_utils import pdflatex_command
         for _ in range(2):
-            proc=subprocess.run(['pdflatex','-no-shell-escape','-interaction=nonstopmode','-halt-on-error','-disable-installer','paper.tex'],cwd=paper,capture_output=True,text=True,timeout=90)
+            proc=subprocess.run(pdflatex_command('pdflatex', 'paper.tex'),cwd=paper,capture_output=True,text=True,timeout=90)
             (paper/'compile_diagnostics.txt').write_text(proc.stdout+proc.stderr,encoding='utf-8')
             if proc.returncode:raise ValueError('Report compilation failed')
         result['files']={p:file_digest(self.directory/p) for p in result['files']}

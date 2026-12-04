@@ -20,7 +20,8 @@ from research.upgrade_protocol import (ROOT, VARIANTS, build_dataset, freeze_pro
 
 
 def _frozen_selector():
-    path=ROOT/'upstream/jiuwenswarm/agents/harness/common/versioned_memory.py'
+    from research.upstream_paths import upstream_module
+    path=upstream_module('versioned_memory.py')
     spec=importlib.util.spec_from_file_location('upgrade_frozen_selector',path)
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module

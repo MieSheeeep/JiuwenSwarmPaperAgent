@@ -9,6 +9,7 @@ from typing import Protocol
 
 from research.artifacts import atomic_write, file_digest
 from .agents import agent_registry
+from .latex_utils import pdflatex_command, render_citations, tex_escape
 
 
 class ExperimentAdapter(Protocol):
@@ -64,18 +65,15 @@ class LocalServices:
                 'literature':['arxiv.search','arxiv.read'],'documents':['workspace.read','workspace.write','paper.compile']}
 
     def compile_paper(self, manuscript):
-        def tex_escape(text):
-            replacements={'\\':r'\textbackslash{}','&':r'\&','%':r'\%','$':r'\$','#':r'\#',
-                          '_':r'\_','{':r'\{','}':r'\}','~':r'\textasciitilde{}','^':r'\textasciicircum{}'}
-            return ''.join(replacements.get(c,c) for c in str(text)).replace('—','--').replace('’',"'")
         if not isinstance(manuscript,dict) or not manuscript.get('sections'):
             raise ValueError('Complete manuscript required')
         paper=self.path('paper');paper.mkdir(parents=True,exist_ok=True)
         root=Path(__file__).resolve().parents[2]
         shutil.copy2(root/'output/paper/iclr2026_conference.sty',paper)
+        author=manuscript.get('author') or 'Anonymous Authors'
         lines=[r'\documentclass{article}',r'\usepackage{iclr2026_conference,times}',
-               r'\usepackage{hyperref,booktabs,graphicx}',r'\iclrfinalcopy',
-               r'\title{'+tex_escape(manuscript['title'])+'}',r'\author{Research Agent}',
+               r'\usepackage{hyperref,booktabs,graphicx,amsmath,amssymb}',r'\iclrfinalcopy',
+               r'\title{'+tex_escape(manuscript['title'])+'}',r'\author{'+tex_escape(author)+'}',
                r'\begin{document}',r'\maketitle']
         if manuscript.get('draft_status')=='requires_revision':
             lines += [r'\fancyhead[L]{Unapproved model draft -- internal review requested revision}',
@@ -92,21 +90,29 @@ class LocalServices:
             name='figure-'+str(len(figure_files)+1)+path.suffix
             shutil.copy2(path,paper/name);figure_files[figure['path']]=name
         def prose(text):
-            result=tex_escape(text)
-            for index,ref in enumerate(refs):
-                if isinstance(ref,dict) and ref.get('id'):
-                    result=result.replace(tex_escape('['+ref['id']+']'),r'\citep{ref'+str(index)+'}')
+            result=render_citations(tex_escape(text, preserve_math=True), refs)
             return re.sub(r'\b[a-f0-9]{64}\b',lambda m:r'\nolinkurl{'+m.group(0)+'}',result)
         for section in manuscript['sections']:
             heading,text=section['heading'],section['text']
             if heading.lower()=='abstract':lines += [r'\begin{abstract}',prose(text),r'\end{abstract}']
             else:lines += [r'\section{'+tex_escape(heading)+'}',prose(text)]
             if heading.lower()=='results' and manuscript.get('measured_results'):
-                lines += [r'\begin{table}[ht]\centering\small\begin{tabular}{lrrrr}\toprule',
-                          r'Method & EM & F1 & Documents & Tokens\\ \midrule']
-                for name,row in manuscript['measured_results'].items():
-                    lines.append(tex_escape(name)+f" & {row['exact']:.3f} & {row['f1']:.3f} & {row['mean_documents']:.3f} & {row['provider_tokens']}"+r'\\')
-                lines += [r'\bottomrule\end{tabular}\caption{Metrics recomputed from saved answers.}\end{table}']
+                measured=manuscript['measured_results']
+                qa_cols=('exact','f1','mean_documents','provider_tokens')
+                if isinstance(measured,dict) and measured and all(isinstance(r,dict) and all(k in r for k in qa_cols) for r in measured.values()):
+                    lines += [r'\begin{table}[ht]\centering\small\begin{tabular}{lrrrr}\toprule',
+                              r'Method & EM & F1 & Documents & Tokens\\ \midrule']
+                    for name,row in measured.items():
+                        lines.append(tex_escape(name)+f" & {row['exact']:.3f} & {row['f1']:.3f} & {row['mean_documents']:.3f} & {row['provider_tokens']}"+r'\\')
+                    lines += [r'\bottomrule\end{tabular}\caption{Metrics recomputed from saved answers.}\end{table}']
+                elif isinstance(measured,dict) and measured and all(isinstance(r,dict) for r in measured.values()):
+                    keys=list(dict.fromkeys(k for row in measured.values() for k in row.keys()))
+                    lines += [r'\begin{table}[ht]\centering\scriptsize\begin{tabular}{l'+'r'*len(keys)+r'}\toprule',
+                              'Method & '+' & '.join(tex_escape(k) for k in keys)+r'\\ \midrule']
+                    for name,row in measured.items():
+                        vals=[f"{row[k]:.4f}" if isinstance(row.get(k),float) else tex_escape(row.get(k,'--')) for k in keys]
+                        lines.append(tex_escape(name)+' & '+' & '.join(vals)+r'\\')
+                    lines += [r'\bottomrule\end{tabular}\caption{Measured results recomputed from saved artifacts.}\end{table}']
             for table in manuscript.get('tables',[]):
                 if table['section'].lower()!=heading.lower():continue
                 columns=table['columns'];rows=table['rows']
@@ -140,7 +146,7 @@ class LocalServices:
         lines += [r'\end{document}']
         atomic_write(paper/'paper.tex','\n'.join(lines))
         for _ in range(2):
-            result=subprocess.run(['pdflatex','-interaction=nonstopmode','-halt-on-error','-disable-installer','paper.tex'],
+            result=subprocess.run(pdflatex_command('pdflatex', 'paper.tex'),
                 cwd=paper,capture_output=True,text=True,timeout=90)
             atomic_write(paper/'compile_diagnostics.txt',result.stdout+result.stderr)
             if result.returncode:raise ValueError('Paper compilation failed')

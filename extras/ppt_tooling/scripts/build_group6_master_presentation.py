@@ -703,7 +703,7 @@ def build_presentation(output_pptx):
         "【Stanford Agentic Reviewer 官方出分】\n"
         "• 送审时间：2026-11-08 06:59:12 | 出分：07:03:19\n"
         "• 综合得分：4.9 / 10  (稳步攀升，逼近 5.0 门禁线！)\n"
-        "• 送审凭据 Token: f6ZtvxO58wvyHxff-aQ1KZrPt3VPGupaSuP9QE86Zsw\n\n"
+        "• 送审凭据 Token: [REDACTED — 提交时放本地 AgenticReviewer/PaperReview-AccessToken.txt]\n\n"
         "【顶会七维指标量化突破 (Triple Scores)】\n"
         "★ Claims_Support (论据支撑度):    +1 (充分支持，证据确凿)\n"
         "★ Experimental_Soundness (方法完备): +1 (设计扎实，积分精确)\n"

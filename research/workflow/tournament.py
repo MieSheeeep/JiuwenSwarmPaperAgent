@@ -176,10 +176,19 @@ class AutonomousResearchOrchestrator:
                         'last_pruning_reason': reason
                     }
 
-            # If not pruned, workflow succeeded through requested stages
+            # Only completed or ready (e.g., stopped cleanly at `until`) count as success.
             self.history.append(record)
+            if status['status'] in ('completed', 'ready'):
+                return {
+                    'status': 'success',
+                    'active_candidate': active_candidate.id,
+                    'workflow_status': status,
+                    'attempts': attempts,
+                    'history': self.history
+                }
             return {
-                'status': 'success',
+                'status': 'failed',
+                'failure_status': status['status'],
                 'active_candidate': active_candidate.id,
                 'workflow_status': status,
                 'attempts': attempts,

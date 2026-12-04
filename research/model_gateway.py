@@ -56,13 +56,17 @@ def invocation_fingerprint(messages, tag, max_tokens, model, provider, endpoint_
 
 
 class ModelGateway:
-    def __init__(self, config, directory, *, max_total_tokens, max_calls, wall_seconds, count_tokens):
+    def __init__(self, config, directory, *, max_total_tokens, max_calls, wall_seconds, count_tokens,
+                 wall_clock_mode='strict'):
         if any(type(n) is not int or n <= 0 for n in (max_total_tokens, max_calls, wall_seconds)):
             raise ValueError('Explicit positive integer token/call/time limits are required')
+        if wall_clock_mode not in ('strict', 'active'):
+            raise ValueError('wall_clock_mode must be strict or active')
         self.config = config
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.max_total_tokens, self.max_calls, self.wall_seconds = max_total_tokens, max_calls, wall_seconds
+        self.wall_clock_mode = wall_clock_mode
         self.count_tokens = count_tokens
         self.calls = read_jsonl(self.directory / 'calls.jsonl')
         self.requests = read_jsonl(self.directory / 'requests.jsonl')
@@ -105,7 +109,11 @@ class ModelGateway:
         if totals['known_api_tokens'] + reservation > self.max_total_tokens:
             raise BudgetExceeded('Token admission limit reached')
         elapsed = time.monotonic() - self.started
-        if self.requests:
+        if self.wall_clock_mode == 'active':
+            # Active mode counts cumulative call runtime plus current session elapsed time,
+            # allowing multi-stage workflows to pause and resume across hours/days.
+            elapsed = totals['summed_call_seconds'] + elapsed
+        elif self.requests:
             try:
                 first_time = min(datetime.fromisoformat(r['created_at']) for r in self.requests)
                 elapsed = max(elapsed, (datetime.now(timezone.utc) - first_time).total_seconds())
@@ -164,8 +172,13 @@ class ModelGateway:
             from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
             client = ModelClientConfig(client_provider=self.config['provider'], api_base=self.config['api_base'],
                                        api_key=self.config['api_key'], timeout=120, max_retries=0)
-            settings = ModelRequestConfig(model=self.config['model'], temperature=0, top_p=1,
-                                          max_tokens=max_tokens, extra_body={'thinking': {'type': 'disabled'}})
+            req_kwargs = {'model': self.config['model'], 'temperature': 0, 'top_p': 1, 'max_tokens': max_tokens}
+            model_lower = str(self.config.get('model') or '').lower()
+            if self.config.get('extra_body') is not None:
+                req_kwargs['extra_body'] = self.config['extra_body']
+            elif self.config.get('disable_thinking') or model_lower.startswith(('deepseek-flash', 'deepseek-reasoner')):
+                req_kwargs['extra_body'] = {'thinking': {'type': 'disabled'}}
+            settings = ModelRequestConfig(**req_kwargs)
             response = await Model(client, settings).invoke(messages)
             usage = response.usage_metadata.model_dump() if response.usage_metadata else None
             on_response(response.content, usage, messages)

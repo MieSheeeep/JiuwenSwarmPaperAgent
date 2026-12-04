@@ -22,12 +22,12 @@ def compile_pdf(output_dir, *, timeout=180, simulate=None):
     if not executable:
         return {'mode': 'fallback_tex_only', 'code': 'pdflatex_unavailable',
                 'reason': 'pdflatex not found in PATH'}
+    from .latex_utils import pdflatex_command
     logs = []
     returncode = 0
     try:
         for _ in range(2):
-            proc = subprocess.run([executable, '-no-shell-escape', '-interaction=nonstopmode',
-                                   '-halt-on-error', '-disable-installer', 'paper.tex'],
+            proc = subprocess.run(pdflatex_command(executable, 'paper.tex'),
                                   cwd=output, capture_output=True, text=True, encoding='utf-8',
                                   timeout=timeout)
             logs.append((proc.stdout or '') + (proc.stderr or ''))
@@ -159,22 +159,33 @@ def build_release(project,compiled, *, team='JiuwenSwarmPaperAgent'):
                      'reproducibility.json','significance.json','manuscript.json',
                      'artifact/README.txt','artifact/replay.py','artifact/evidence.json'):
             copy('provenance/cold_review/'+name,review_dir/name)
-    for name in ('__init__.py','artifacts.py','contracts.py','model_gateway.py','agent_invocation.py','literature.py'):
-        copy('code/research/'+name,root/'research'/name)
+    for name in ('__init__.py','artifacts.py','contracts.py','model_gateway.py','agent_invocation.py','literature.py','upstream_paths.py','llm_gateway.py','paper_agent.py','runtime_probe.py','spend_reservation.py'):
+        src=root/'research'/name
+        if src.is_file():copy('code/research/'+name,src)
     for path in (root/'baseline').glob('*.py'):copy('code/baseline/'+path.name,path)
     copy('code/requirements-baseline.txt',root/'requirements-baseline.txt')
     copy('code/output/paper/iclr2026_conference.sty',root/'output/paper/iclr2026_conference.sty')
-    copy('docs/architecture.md',root/'docs/research_framework.md')
-    write('docs/module_call.md','openJiuwen ReActAgent + JiuwenSwarm FrozenMessagesRail; durable ModelGateway. '
-          'Source service: arXiv. Generated method: bounded AST interpreter. No unrestricted Python execution.\n')
-    write('docs/innovation.md','Engineering contribution: source-linked stages, generated bounded document selectors, '
-          'frozen protocol, separate development and held-out execution, claim-bound paper, review routing. '
-          'Scientific novelty requires evaluation; no novelty certification is made.\n')
-    write('framework_contribution.md','Existing JiuwenSwarm Rail extensions are supplied as a patch; no merged upstream PR is claimed.\n')
+    skill_root=root/'skills/jiuwenswarm-paper-agent'
+    if skill_root.is_dir():
+        for sp in sorted(skill_root.rglob('*')):
+            if sp.is_file():
+                copy('code/skills/jiuwenswarm-paper-agent/'+sp.relative_to(skill_root).as_posix(),sp)
+    for doc_name in ('architecture.md','module_call.md','innovation.md'):
+        doc_path=root/'docs'/doc_name
+        if doc_path.is_file():copy('docs/'+doc_name,doc_path)
+    fc_path=root/'framework_contribution.md'
+    if fc_path.is_file():copy('framework_contribution.md',fc_path)
+    else:write('framework_contribution.md','Existing JiuwenSwarm Rail extensions are supplied as a patch; see framework_contribution.patch.\n')
+    guide_path=root/'提交说明.md'
+    if guide_path.is_file():copy('提交说明.md',guide_path)
     patch=root/'output/framework_contribution.patch'
     if patch.exists():copy('framework_contribution.patch',patch)
-    rail=root/'upstream/jiuwenswarm/agents/harness/common/rails/frozen_messages_rail.py'
-    if rail.exists():copy('code/upstream/jiuwenswarm/agents/harness/common/rails/frozen_messages_rail.py',rail)
+    from research.upstream_paths import upstream_module
+    for rel in ('context_budget.py','versioned_memory.py','rails/__init__.py',
+                'rails/context_budget_rail.py','rails/frozen_messages_rail.py','rails/versioned_memory_rail.py'):
+        rail_path=upstream_module(rel)
+        if rail_path.is_file():
+            copy('code/upstream_jiuwen_rails/common/'+rel,rail_path)
     license_file=root/'upstream/LICENSE'
     if license_file.exists():copy('code/upstream/LICENSE',license_file)
     for stage in ('topic','question','design','implementation','analysis','writing','review'):
@@ -205,7 +216,19 @@ def build_release(project,compiled, *, team='JiuwenSwarmPaperAgent'):
             raise ValueError('Unknown provider usage prevents release')
         write('provenance/call_usage.json',json.dumps([{k:r.get(k) for k in ('id','tag','model','usage','status')} for r in rows],indent=2))
     resources=workflow.state['usage']
-    write('resource_report.md',f"# Resources\n\nCalls: {resources['calls']}\n\nKnown provider tokens: {resources['tokens']}\n")
+    stage_lines=['| Stage | Status | Attempts |','|---|---|---:|']
+    for s_name,s_row in workflow.state.get('stages',{}).items():
+        stage_lines.append(f"| {s_name} | {s_row.get('status')} | {s_row.get('attempts',0)} |")
+    write('resource_report.md',
+          '# Resource Report (Traceable Run Ledger)\n\n'
+          f"- Workflow ID: `{workflow.state.get('id')}`\n"
+          f"- Total API calls: **{resources['calls']}**\n"
+          f"- Known provider tokens: **{resources['tokens']}**\n"
+          f"- Configured ceilings: calls={workflow.state.get('limits',{}).get('calls')}, "
+          f"tokens={workflow.state.get('limits',{}).get('tokens')}\n\n"
+          '## Stage Execution Summary\n\n' + '\n'.join(stage_lines) + '\n\n'
+          'See `provenance/call_usage.json` (when live API calls occurred) and repository `resource_report.md` '
+          'for cross-run audited totals.\n')
     implementation=workflow.artifact('implementation')['payload']
     if implementation.get('source_path'):copy('code/generated_method.py',project/implementation['source_path'])
     receipt=project/'external_review/receipt.json'
