@@ -335,7 +335,7 @@ class AgentMemoryStudy:
     def _plot_figures(self, metrics, fig_dir: Path):
         # Figure 1: Admissible recall across budgets by policy
         fig1_path = fig_dir / 'figure-1.png'
-        fig, ax = plt.subplots(figsize=(7.2, 3.8))
+        fig, ax = plt.subplots(figsize=(7.4, 4.0))
         focus_policies = ('recent', 'lexical', 'bm25', 'no_time', 'no_conflict', 'versioned')
         x = np.arange(len(BUDGETS))
         width = 0.13
@@ -345,30 +345,46 @@ class AgentMemoryStudy:
             ax.bar(x + (idx - 2.5) * width, vals, width, label=pol)
         ax.set_xticks(x)
         ax.set_xticklabels([f'B={b}' for b in BUDGETS])
-        ax.set_ylim(0, 1.08)
+        ax.set_ylim(0, 1.22)
         ax.set_ylabel('Admissible Evidence Exact Recall')
-        ax.set_title('Bitemporal Agent Memory Admissibility Across Context Budgets')
-        ax.legend(ncol=3, fontsize=8, frameon=False)
+        ax.set_title('Bitemporal Agent Memory Admissibility Across Context Budgets', pad=10)
+        ax.legend(loc='upper center', bbox_to_anchor=(0.5, 0.99), ncol=6, fontsize=7.8, frameon=False)
         ax.grid(axis='y', linestyle='--', alpha=0.4)
+        ax.set_axisbelow(True)
         fig.tight_layout()
-        fig.savefig(fig1_path, dpi=180)
+        fig.savefig(fig1_path, dpi=200)
         plt.close(fig)
 
-        # Figure 2: Token vs Stale-Leakage tradeoff at B=256
+        # Figure 2: Token vs Admissible Recall tradeoff at B=256 (explicit non-overlapping label offsets)
         fig2_path = fig_dir / 'figure-2.png'
-        fig, ax = plt.subplots(figsize=(7.2, 3.8))
+        fig, ax = plt.subplots(figsize=(7.4, 4.0))
         b256 = [m for m in metrics if m['budget'] == 256]
+        offsets = {
+            'versioned': (10, -2),
+            'no_conflict': (10, -2),
+            'no_time': (10, -2),
+            'bm25': (16, 22),
+            'lexical': (16, 4),
+            'recent': (16, -15),
+            'full': (-65, 16),
+        }
         for m in b256:
-            ax.scatter(m['mean_proxy_tokens'], m['evidence_exact_recall'], s=70)
-            ax.annotate(m['policy'], (m['mean_proxy_tokens'], m['evidence_exact_recall']),
-                        textcoords='offset points', xytext=(6, 4), fontsize=8)
+            pol = m['policy']
+            ax.scatter(m['mean_proxy_tokens'], m['evidence_exact_recall'], s=75, zorder=3)
+            dx, dy = offsets.get(pol, (8, 4))
+            arrow = dict(arrowstyle='-', color='#94A3B8', lw=0.7) if pol in ('bm25', 'lexical', 'recent', 'full') else None
+            ax.annotate(f"{pol} ({m['mean_proxy_tokens']:.1f}, {m['evidence_exact_recall']:.2f})",
+                        (m['mean_proxy_tokens'], m['evidence_exact_recall']),
+                        textcoords='offset points', xytext=(dx, dy), fontsize=8, arrowprops=arrow)
         ax.set_xlabel('Mean Proxy Tokens Injected')
         ax.set_ylabel('Admissible Evidence Exact Recall')
-        ax.set_title('Context Efficiency vs Admissible Recall (Budget = 256)')
-        ax.set_ylim(-0.05, 1.08)
+        ax.set_title('Context Efficiency vs Admissible Recall (Budget = 256)', pad=10)
+        ax.set_xlim(0, 860)
+        ax.set_ylim(-0.10, 1.12)
         ax.grid(True, linestyle='--', alpha=0.4)
+        ax.set_axisbelow(True)
         fig.tight_layout()
-        fig.savefig(fig2_path, dpi=180)
+        fig.savefig(fig2_path, dpi=200)
         plt.close(fig)
 
         return [
