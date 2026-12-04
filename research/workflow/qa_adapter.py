@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from research.artifacts import digest, file_digest, save_json
+from .latex_utils import extract_json_object
 from .qa_metrics import rank, score
 
 
@@ -87,8 +88,8 @@ class JsonQAAdapter:
                     calls.append(response['id'])
                     tokens+=response['usage']['total_tokens']
                     try:
-                        answer=json.loads(response['output'])
-                        if not isinstance(answer.get('answer'),str) or type(answer.get('sufficient')) is not bool:
+                        answer=extract_json_object(response['output'])
+                        if not isinstance(answer,dict) or not isinstance(answer.get('answer'),str) or type(answer.get('sufficient')) is not bool:
                             raise ValueError('schema')
                     except (ValueError,TypeError,AttributeError):
                         valid=False;answer={'answer':'','sufficient':False}

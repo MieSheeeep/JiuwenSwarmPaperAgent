@@ -1,0 +1,70 @@
+{
+  "schema": "literature-pack/v1",
+  "topic": "Bitemporal Versioned Memory and Atomic Conflict Preservation under Agent Context Budgets",
+  "note": "Verified Agent memory & context engineering literature pack aligned with CCF BDCI openJiuwen Agent tracks.",
+  "sources": [
+    {
+      "id": "2310.08560",
+      "title": "MemGPT: Towards LLMs as Operating Systems",
+      "authors": ["Charles Packer", "Sarah Wooders", "Kevin Lin", "Vivian Fang", "Shishir G. Patil", "Ion Stoica", "Joseph E. Gonzalez"],
+      "published": "2023",
+      "url": "https://arxiv.org/abs/2310.08560",
+      "reading_scope": "abstract",
+      "abstract": "Introduces virtual context management inspired by hierarchical operating-system memory to let LLM agents manage bounded context windows across long conversations and document analysis."
+    },
+    {
+      "id": "2410.10813",
+      "title": "LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory",
+      "authors": ["Di Wu", "Hongwei Wang", "Wenhao Yu", "Yuwei Zhang", "Kai-Wei Chang", "Dong Yu"],
+      "published": "2024",
+      "url": "https://arxiv.org/abs/2410.10813",
+      "reading_scope": "abstract",
+      "abstract": "Benchmarks long-term interactive memory of chat assistants across information extraction, multi-session reasoning, temporal reasoning, knowledge updates, and abstention."
+    },
+    {
+      "id": "2504.19413",
+      "title": "Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory",
+      "authors": ["Prateek Chhikara", "Dev Khant", "Saket Aryan", "Taranjeet Singh", "Deshraj Yadav"],
+      "published": "2025",
+      "url": "https://arxiv.org/abs/2504.19413",
+      "reading_scope": "abstract",
+      "abstract": "Presents scalable memory extraction, consolidation, and graph-assisted retrieval mechanisms to lower token cost and improve multi-session consistency for production AI agents."
+    },
+    {
+      "id": "2504.13079",
+      "title": "Retrieval-Augmented Generation with Conflicting Evidence",
+      "authors": ["Han Wang", "Archiki Prasad", "Elias Stengel-Eskin", "Mohit Bansal"],
+      "published": "2025",
+      "url": "https://arxiv.org/abs/2504.13079",
+      "reading_scope": "abstract",
+      "abstract": "Studies retrieval-augmented generation under conflicting and ambiguous evidence, showing that silently dropping competing sources impairs grounded abstention and faithfulness."
+    }
+  ],
+  "candidates": [
+    {
+      "candidate_id": "am1",
+      "title": "Bitemporal Versioned Memory Selection and Atomic Conflict Preservation under Agent Context Budgets",
+      "hypothesis": "Separating valid_at and observed_at cutoffs with atomic maximal-time conflict grouping yields higher admissible evidence recall and lower stale-fact leakage than lexical, BM25, recency, and single-timestamp ablations under matched context budgets.",
+      "theoretical_delta": "Decouples bitemporal admissibility filtering and atomic conflict-group packing inside a reusable JiuwenSwarm AgentRail, separating evidence selection fidelity from downstream reader noise.",
+      "study": "agent_memory",
+      "keywords": ["agent_memory", "bitemporal", "versioned", "conflict", "context", "budget"],
+      "source_ids": ["2310.08560", "2410.10813", "2504.19413", "2504.13079"],
+      "feasibility_score": 4.8,
+      "novelty_score": 4.2,
+      "significance_score": 4.5,
+      "falsification": "Versioned bitemporal selection fails to beat BM25 admissible recall by at least 0.10 at budget 256 or fails to eliminate stale-fact leakage."
+    },
+    {
+      "candidate_id": "am2",
+      "title": "Fixed-look pilot pruning audit under nonzero deferral cost",
+      "hypothesis": "Explicit deferral costs change optimal fixed-look pruning rules.",
+      "theoretical_delta": "Separates interval construction, decision logic, and explicit deferral cost.",
+      "study": "pilot_pruning",
+      "keywords": ["pilot", "pruning", "defer", "decision", "cost"],
+      "source_ids": ["2310.08560", "2410.10813"],
+      "feasibility_score": 4.5,
+      "novelty_score": 3.8,
+      "significance_score": 3.8
+    }
+  ]
+}

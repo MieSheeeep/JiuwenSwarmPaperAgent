@@ -11,10 +11,14 @@ from .qa_adapter import JsonQAAdapter
 from .data_service import DataService
 from .method_program import Program,MethodError
 from .skillpack import SkillPack
+from .latex_utils import extract_json_object
+from .acceptance import StructuredAcceptance
+from .gates import PilotGate
+from .deep_revision import DeepRevisionManager
 
 
 def object_json(text):
-    return json.loads(re.sub('^'+chr(96)*3+r'(?:json)?\s*|\s*'+chr(96)*3+'$', '',text.strip()))
+    return extract_json_object(text)
 
 
 class ConnectedProfile:
@@ -118,11 +122,23 @@ class ConnectedProfile:
             value=await self.json('Form one falsifiable QA retrieval question from sources. Return question,hypothesis,source_ids,falsification. Executable capability: a single question-conditioned lexical document-selection function, using only Python string/set operations and sorting, compared with BM25 top2, all documents, model-sufficiency top2-to4. No embeddings, cross-encoder, trained scorer or extra model probes. Available metrics only answer exact match, token F1, mean documents and provider tokens. No supporting-fact accuracy or significance test is implemented. Keep hypotheses within these capabilities.',inputs,'question/propose')
         elif stage=='design':
             adapter=self.adapter();tasks=adapter._load()
+            acceptance_contract=StructuredAcceptance(
+                target_metric='exact',
+                metric_direction='higher_is_better',
+                min_delta=float(inputs['topic']['constraints'].get('min_delta',0.01)),
+                baseline_method='fixed_top2',
+                strong_baseline_reference='adaptive_top2_to4',
+                out_of_pool_domination_margin=float(inputs['topic']['constraints'].get('oop_domination_margin',0.25)),
+                require_ci_positive=False,
+                allow_pivot=bool(inputs['topic']['constraints'].get('allow_pivot',True)),
+                notes=str(inputs['question']['falsification']),
+            )
             value={'dataset':file_digest(adapter.dataset),'dataset_path':str(adapter.dataset),
                 'adapter':adapter.name,'split':{s:[t['id'] for t in tasks if t['split']==s] for s in ('dev','test')},
                 'methods':adapter.capabilities,'metrics':['exact','f1','mean_documents','provider_tokens'],
                 'budget':Workflow(self.directory).state['limits'],
-                'acceptance':inputs['question']['falsification'],'hypothesis':inputs['question']['hypothesis'],
+                'acceptance':inputs['question']['falsification'],'acceptance_contract':acceptance_contract.to_dict(),
+                'hypothesis':inputs['question']['hypothesis'],
                 'selection_note':'Human-configured QA task family; adapter choices fixed before labels are scored.'}
             if inputs['topic']['constraints'].get('generate_method',True):
                 spec=await self.json('Design a concrete lexical document-selection policy that tests the proposed hypothesis. Return name (unique snake_case), budget (integer 1..4),description,motivation. Implementable operations are string lower/split/count, sets/intersections, arithmetic, sorting, finite iteration. No embeddings, cross-encoder, learned scorer, imports, extra model calls or sufficiency probes. Choose explicit scoring and stopping rules rather than suggesting alternatives. Input is question and public document id/title/text only. Baselines cover fixed_top2,fixed_all,adaptive_top2_to4. No labels or test outcomes.',
@@ -165,7 +181,21 @@ class ConnectedProfile:
             else:
                 value=await adapter.prepare(inputs['design'],self.experiment_directory())
         elif stage=='pilot':
-            value=await self.adapter().pilot(inputs['design'],self.experiment_directory())
+            raw_pilot=await self.adapter().pilot(inputs['design'],self.experiment_directory())
+            contract=inputs['design'].get('acceptance_contract') or {}
+            probe={'execution_health':bool(raw_pilot.get('passed',False)),
+                   'passed':bool(raw_pilot.get('passed',False)),
+                   'diagnostics':raw_pilot.get('diagnostics',{})}
+            if 'candidate_metric' in raw_pilot and 'baseline_metric' in raw_pilot:
+                probe['candidate_metric']=raw_pilot['candidate_metric']
+                probe['baseline_metric']=raw_pilot['baseline_metric']
+                if 'out_of_pool_metric' in raw_pilot:
+                    probe['out_of_pool_metric']=raw_pilot['out_of_pool_metric']
+                    probe['out_of_pool_name']=raw_pilot.get('out_of_pool_name','out_of_pool_baseline')
+            decision=PilotGate.evaluate(probe,contract,allow_pivot=bool(contract.get('allow_pivot',True)))
+            value={**raw_pilot,'passed':bool(raw_pilot.get('passed',False)) and decision.passed,
+                   'decision':decision.decision,'reason':decision.reason,
+                   'gate_metrics':decision.metrics,'pivot_target':decision.pivot_target}
         elif stage=='experiment':
             value=await self.adapter().run(inputs['design'],self.experiment_directory())
             value['protocol_hash']=Workflow(self.directory).state['stages']['design']['sha256']
@@ -237,6 +267,18 @@ class ConnectedProfile:
                     decision='revise';target=conf.get('target','writing')
                 value.update(decision=decision,issues=combined_issues,target=target,
                              conference_review=conf,scores=conf.get('scores',{}))
+                if decision in ('revise','stop') and combined_issues:
+                    plan=DeepRevisionManager.plan_revision(
+                        [str(i) for i in combined_issues],
+                        review_scores=conf.get('scores',{}),
+                    )
+                    value['revision_plan']={
+                        'target_stage':plan.target_stage,
+                        'requires_new_experiment':plan.requires_new_experiment,
+                        'textual_repairs':plan.textual_repairs,
+                        'experimental_repairs':plan.experimental_repairs,
+                        'summary':plan.summary,
+                    }
         elif stage=='export':
             value=self.compiler(inputs['writing'])
             # Compilation is an objective check, not a claim of scientific peer review.
@@ -260,7 +302,8 @@ class ConnectedProfile:
         captures=[json.loads(p.read_text(encoding='utf-8')) for p in (self.directory/'artifacts').glob('writing-*.json')]
         if not captures:raise ValueError('No prior manuscript for targeted revision')
         manuscript=max(captures,key=lambda a:a['created_at'])['payload']
-        headings={'Methods','Experimental Setup','Discussion','Related Work','Conclusion','Reproducibility'}
+        headings={'Abstract','Introduction','Related Work','Methods','Experimental Setup',
+                  'Results','Discussion','Limitations','Conclusion','Reproducibility'}
         patch=await self.json('Correct only supplied manuscript sections using review issues and authoritative facts. Return replacements (list of heading,text) and optional title. Full English paragraphs. Correct resumed-segment resource totals to full experiment costs. Mean documents is final-context only; all adaptive calls counted in tokens. Do not invent source dataset counts, causal explanations or evidence inspections. Do not reproduce criticism as claims. Keep all section headings. Prefer cautious accurate source summaries.',
             {'sections':[s for s in manuscript['sections'] if s['heading'] in headings],
              'issues':context.feedback[-1]['issues'],'facts':self.revision_facts(context.inputs)},'writing/patch')

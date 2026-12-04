@@ -41,25 +41,42 @@ def _get_encoder():
 
 
 def _live_verifier(manifest, requests):
+    from research.upstream_paths import upstream_module
     paths = manifest.get('code_hashes', {})
-    required = ('upstream/jiuwenswarm/agents/harness/common/versioned_memory.py', 'research/memory_run.py',
-                'research/model_gateway.py')
-    if any(path not in paths for path in required):
+    selector_candidates = (
+        'upstream/jiuwenswarm/agents/harness/common/versioned_memory.py',
+        'upstream_jiuwen_rails/common/versioned_memory.py',
+    )
+    selector_key = next((p for p in selector_candidates if p in paths), None)
+    required = ('research/memory_run.py', 'research/model_gateway.py')
+    if selector_key is None or any(path not in paths for path in required):
         raise ValueError('Live analysis requires frozen selector and runner code hashes')
+
+    def resolve_path(relative):
+        candidate = (ROOT / relative).resolve()
+        if candidate.is_relative_to(ROOT) and candidate.is_file():
+            return candidate
+        prefix = 'upstream/jiuwenswarm/agents/harness/common/'
+        if relative.startswith(prefix):
+            fallback = upstream_module(relative[len(prefix):]).resolve()
+            if fallback.is_relative_to(ROOT) and fallback.is_file():
+                return fallback
+        raise ValueError(f'Frozen code file missing: {relative}')
+
     for relative, expected_hash in paths.items():
-        path = (ROOT/relative).resolve()
-        if not path.is_relative_to(ROOT) or file_digest(path) != expected_hash:
+        path = resolve_path(relative)
+        if file_digest(path) != expected_hash:
             raise ValueError(f'Frozen code hash mismatch: {relative}')
 
     def load(relative, name):
-        spec = importlib.util.spec_from_file_location(name, ROOT/relative)
+        spec = importlib.util.spec_from_file_location(name, resolve_path(relative))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
-    memory = load(required[0], 'memory_analysis_verified_selector')
-    runner = load(required[1], 'memory_analysis_verified_runner')
-    gateway = load(required[2], 'memory_analysis_verified_gateway')
+    memory = load(selector_key, 'memory_analysis_verified_selector')
+    runner = load(required[0], 'memory_analysis_verified_runner')
+    gateway = load(required[1], 'memory_analysis_verified_gateway')
     encoder = None
 
     def verify(task, row, calls):

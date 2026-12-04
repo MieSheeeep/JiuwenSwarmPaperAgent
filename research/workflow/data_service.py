@@ -1,5 +1,6 @@
 """Dataset discovery/preparation with explicit providers and frozen provenance."""
 import json
+import os
 from pathlib import Path
 import random
 from urllib.parse import urlencode
@@ -47,7 +48,8 @@ class DataService:
             seed=constraints.get('dataset_seed',20261107)
             if type(count) is not int or not 4<=count<=100 or type(seed) is not int:
                 raise ValueError('Dataset rows 4..100 and integer seed required')
-            url='https://datasets-server.huggingface.co/rows?'+urlencode({
+            datasets_server=os.environ.get('HF_DATASETS_SERVER','https://datasets-server.huggingface.co').rstrip('/')
+            url=datasets_server+'/rows?'+urlencode({
                 'dataset':'hotpotqa/hotpot_qa','config':'distractor','split':'validation','offset':0,'length':count})
             raw=self.fetch(url);save_json(cache/'source.json',raw)
             rows=[r['row'] for r in raw['rows']]

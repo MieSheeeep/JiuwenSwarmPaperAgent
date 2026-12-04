@@ -157,20 +157,22 @@ diff --git a/jiuwenswarm/agents/harness/common/rails/__init__.py b/jiuwenswarm/a
 index 6ae4550..6f36fdb 100644
 --- a/jiuwenswarm/agents/harness/common/rails/__init__.py
 +++ b/jiuwenswarm/agents/harness/common/rails/__init__.py
-@@ -6,6 +6,8 @@
+@@ -6,6 +6,9 @@
  """
  
  from openjiuwen.harness.rails.security import PermissionInterruptRail
 +from jiuwenswarm.agents.harness.common.rails.context_budget_rail import ContextBudgetRail
++from jiuwenswarm.agents.harness.common.rails.frozen_messages_rail import FrozenMessagesRail
 +from jiuwenswarm.agents.harness.common.rails.versioned_memory_rail import VersionedMemoryRail
  from jiuwenswarm.agents.harness.common.rails.avatar_rail import AvatarPromptRail
  from jiuwenswarm.agents.harness.common.rails.browser_task_prompt_rail import (
      BrowserTaskPromptRail,
-@@ -24,6 +26,8 @@ from jiuwenswarm.agents.harness.common.rails.multimodal_image_rail import Multim
+@@ -24,6 +27,9 @@ from jiuwenswarm.agents.harness.common.rails.multimodal_image_rail import Multim
  from jiuwenswarm.agents.harness.common.rails.stream_event_rail import JiuSwarmStreamEventRail
  
  __all__ = [
 +    "ContextBudgetRail",
++    "FrozenMessagesRail",
 +    "VersionedMemoryRail",
      "JiuSwarmStreamEventRail",
      "MultimodalImageRail",
@@ -236,12 +238,9 @@ new file mode 100644
 index 0000000..a073f68
 --- /dev/null
 +++ b/jiuwenswarm/agents/harness/common/rails/frozen_messages_rail.py
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,132 @@
 +"""Opt-in exact-message, single-response AgentRail for a fresh ReActAgent."""
 +import copy
-+import logging
-+
-+logging.disable(logging.CRITICAL)
 +
 +from openjiuwen.core.context_engine.base import ContextWindow
 +from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, SystemMessage, UserMessage

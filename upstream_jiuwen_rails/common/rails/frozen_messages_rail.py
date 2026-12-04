@@ -1,8 +1,5 @@
 """Opt-in exact-message, single-response AgentRail for a fresh ReActAgent."""
 import copy
-import logging
-
-logging.disable(logging.CRITICAL)
 
 from openjiuwen.core.context_engine.base import ContextWindow
 from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, SystemMessage, UserMessage

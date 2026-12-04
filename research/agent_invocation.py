@@ -4,15 +4,28 @@ import logging
 from pathlib import Path
 import uuid
 
-# SDK imports otherwise initialize verbose tracing. Suppress before importing.
-logging.disable(logging.CRITICAL)
-
 from research.model_gateway import InvocationContractError
 from research.upstream_paths import upstream_module
 
 ROOT = Path(__file__).resolve().parents[1]
 RAIL_PATH = upstream_module('rails/frozen_messages_rail.py')
 _rail_module = None
+
+
+def _quiet_sdk_loggers():
+    for name in ('openjiuwen', 'jiuwenswarm'):
+        logging.getLogger(name).setLevel(logging.ERROR)
+
+
+def _request_extra_body(config):
+    if 'extra_body' in config and config['extra_body'] is not None:
+        return config['extra_body']
+    if config.get('disable_thinking'):
+        return {'thinking': {'type': 'disabled'}}
+    model = str(config.get('model') or '').lower()
+    if model.startswith(('deepseek-flash', 'deepseek-reasoner')):
+        return {'thinking': {'type': 'disabled'}}
+    return None
 
 
 def load_rail():
@@ -35,6 +48,7 @@ def build_agent(config, messages, max_tokens, on_response):
         raise ValueError('max_tokens must be a positive integer')
     if not callable(on_response):
         raise ValueError('on_response must be callable')
+    _quiet_sdk_loggers()
     from openjiuwen.core.foundation.llm import ModelClientConfig, ModelRequestConfig
     from openjiuwen.core.single_agent.agents.react_agent import ReActAgent, ReActAgentConfig
     from openjiuwen.core.single_agent.schema.agent_card import AgentCard
@@ -48,8 +62,11 @@ def build_agent(config, messages, max_tokens, on_response):
     rail = module.FrozenMessagesRail(prepared, on_response=observed)
     client = ModelClientConfig(client_provider=config['provider'], api_base=config['api_base'],
                                api_key=config['api_key'], timeout=120, max_retries=0)
-    settings = ModelRequestConfig(model=config['model'], temperature=0, top_p=1,
-                                  max_tokens=max_tokens, extra_body={'thinking': {'type': 'disabled'}})
+    request_kwargs = {'model': config['model'], 'temperature': 0, 'top_p': 1, 'max_tokens': max_tokens}
+    extra_body = _request_extra_body(config)
+    if extra_body:
+        request_kwargs['extra_body'] = extra_body
+    settings = ModelRequestConfig(**request_kwargs)
     agent = ReActAgent(AgentCard(id=uuid.uuid4().hex, name='FrozenMessagesAgent',
                                 description='Single-response exact-message evidence adapter.'))
     agent.configure(ReActAgentConfig(model_name=config['model'], model_client_config=client,

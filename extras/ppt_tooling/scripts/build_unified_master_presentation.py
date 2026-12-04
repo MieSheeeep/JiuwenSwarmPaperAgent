@@ -884,7 +884,7 @@ def build_presentation(output_paths):
     p_score.text = (
         "【Stanford Agentic Reviewer 官方盲审记录】\n"
         "• 综合得分：4.9 / 10  (直逼 5.0 门禁线！)\n"
-        "• 送审凭据 Token: f6ZtvxO58wvyHxff-aQ1KZrPt3VPGupaSuP9QE86Zsw\n\n"
+        "• 送审凭据 Token: [REDACTED — 提交时放本地 AgenticReviewer/PaperReview-AccessToken.txt]\n\n"
         "【七维指标突破 (Triple Scores)】\n"
         "★ Claims_Support (论据支撑度):    +1 (证据确凿，理论支持充分)\n"
         "★ Experimental_Soundness (方法完备): +1 (设计扎实，积分精确)\n"
@@ -1203,7 +1203,7 @@ def build_presentation(output_paths):
         "├── 第6组项目汇报PPT.pptx              # 原生 DrawingML、含完整答辩备注的演示文稿 (16页)\n"
         "├── Agentic Reviewer/                  # 最新 4.9 分评测全文及真实 Token 访问凭据\n"
         "│   ├── pilot_pruning_review.txt       # Stanford Agentic Reviewer 官方盲审详细报告\n"
-        "│   └── pilot_pruning_token.txt        # 盲审凭据 Token: f6ZtvxO58wvyHxff-aQ1KZrPt3VPGupaSuP9QE86Zsw\n\n"
+        "│   └── PaperReview-AccessToken.txt  # 盲审凭据 Token（私有文件，不入 Git 仓库）\n\n"
         "【配套工程材料保存在仓库根目录】\n"
         "• research/ & code/ : 系统全量源码工程，配有无密钥配置样例及离线复核脚本\n"
         "• output/framework_contribution.patch : 针对 openJiuwen 的 2.9 万字节扩展补丁文件\n"

@@ -92,14 +92,19 @@ class ConferenceReviewPanel:
                 "(Below acceptance bar for top-tier conference)"
             )
 
-        # Aggregate issues from all weaknesses and flags
+        # Aggregate issues from all weaknesses and flags (deduplicate on normalized raw text)
         all_issues = []
+        seen_raw = set()
         for r in reports:
             for w in r.weaknesses:
-                if w not in all_issues:
+                key = str(w).strip().lower()
+                if key and key not in seen_raw:
+                    seen_raw.add(key)
                     all_issues.append(f"[{r.reviewer_id}]: {w}")
             for fl in r.flags:
-                if fl not in all_issues:
+                key = 'flag:' + str(fl).strip().lower()
+                if key not in seen_raw:
+                    seen_raw.add(key)
                     all_issues.append(f"[FLAG {r.reviewer_id}]: {fl}")
 
         # Determine decision & recommendation
@@ -166,22 +171,43 @@ class ConferenceReviewPanel:
         )
 
 
+def _project_review_material(material: Dict) -> Dict:
+    """Strip ground-truth dataset labels and verbose raw row dumps to save tokens and prevent leakage."""
+    manuscript = material.get('manuscript') or {}
+    projected = {
+        'manuscript': {k: manuscript[k] for k in ('title', 'sections', 'references') if k in manuscript},
+        'design': material.get('design', {}),
+        'metrics': material.get('metrics', {}),
+    }
+    results = material.get('results')
+    if isinstance(results, list):
+        projected['results_summary'] = {
+            'total_rows': len(results),
+            'sample_rows': [
+                {k: r[k] for k in ('task_id', 'method', 'em', 'f1', 'valid', 'documents', 'tokens') if k in r}
+                for r in results[:6]
+            ],
+        }
+    return projected
+
+
 async def run_conference_panel(directory: Path, material: Dict, ask) -> Dict:
     """Async orchestration of 3 specialized conference reviewers + AC metareview."""
     personas = [
         ('rev_theorist', 'theorist',
-         'You are an ICLR Senior Reviewer specializing in Theoretical Depth and Novelty. '
-         'Critically inspect whether the mathematical identity is truly novel or re-applied from prior literature. '
-         'Score 1-10 on soundness, novelty, significance, empirical, and overall. Be uncompromising on novelty.'),
+         'You are an ICLR Senior Reviewer specializing in Conceptual Depth, Agent Architecture, and Novelty. '
+         'Critically inspect whether the proposed mechanism or analytical framework provides genuine insight beyond prior work. '
+         'Score 1-10 on soundness, novelty, significance, empirical, and overall. Be uncompromising on novelty and clarity.'),
         ('rev_empiricist', 'empiricist',
-         'You are a NeurIPS Senior Reviewer specializing in Baselines and Empirical Rigor. '
-         'Check if the benchmark datasets are tiny toy sets (e.g. 4 small UCI sets), if out-of-pool models '
-         '(e.g. GBDT/KNN/imputation) dominate in-pool selections, and if effect sizes exceed noise. Score 1-10.'),
+         'You are a NeurIPS Senior Reviewer specializing in Baselines, Ablations, and Empirical Rigor. '
+         'Check benchmark realism, whether strong competitive baselines and ablations are included, '
+         'and whether reported gains exceed noise without overfitting. Score 1-10.'),
         ('rev_practitioner', 'practitioner',
-         'You are an Applied ML Conference Reviewer. '
-         'Examine the realism of assumptions (e.g. MCAR vs MNAR, full validation observation). '
-         'Evaluate if practical practitioners would use this method or if gains are negligible. Score 1-10.')
+         'You are an Applied AI & Agent Systems Conference Reviewer. '
+         'Examine the realism of assumptions, resource/token efficiency, reproducibility, and practical relevance '
+         'to real multi-agent workflows. Score 1-10.')
     ]
+    projected_material = _project_review_material(material)
 
     reports = []
     for rev_id, role, prompt_prefix in personas:
@@ -192,7 +218,7 @@ async def run_conference_panel(directory: Path, material: Dict, ask) -> Dict:
             "overall (float 1-10), confidence (int 1-5), summary (str), strengths (list[str]), weaknesses (list[str]), "
             "questions (list[str]), flags (list[str]). Under 1200 tokens."
         )
-        response = await ask(prompt, material, f'review/conference/{rev_id}')
+        response = await ask(prompt, projected_material, f'review/conference/{rev_id}')
         report = ReviewerReport(
             reviewer_id=rev_id,
             persona=role,

@@ -53,15 +53,19 @@ def synthetic_messages(task,text,reader):
 
 
 def code_hashes():
+    from research.upstream_paths import upstream_module
     files=['research/upgrade_protocol.py','research/review_upgrade.py','research/advanced_retrieval.py',
            'research/external_benchmark.py','research/model_gateway.py','research/memory_dataset.py',
            'research/memory_run.py','baseline/runtime.py',
            'research/agent_invocation.py','research/upgrade_analysis.py',
            'research/retrieval_audit.py',
-           'research/jsonl_ledger.py','research/spend_reservation.py','research/proxy_tokenizer.py',
-           'upstream/jiuwenswarm/agents/harness/common/rails/frozen_messages_rail.py',
-           'upstream/jiuwenswarm/agents/harness/common/versioned_memory.py']
-    return {name:file_digest(ROOT/name) for name in files if (ROOT/name).is_file()}
+           'research/jsonl_ledger.py','research/spend_reservation.py','research/proxy_tokenizer.py']
+    result={name:file_digest(ROOT/name) for name in files if (ROOT/name).is_file()}
+    for rel in ('rails/frozen_messages_rail.py','versioned_memory.py'):
+        p=upstream_module(rel)
+        if p.is_file():
+            result[str(p.relative_to(ROOT)).replace('\\','/')]=file_digest(p)
+    return result
 
 
 def freeze_protocol(directory,*,models,token_limit,encoder_identity=None,external_sha256=None,provider='unconfigured',endpoint_hash=None):

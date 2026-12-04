@@ -48,11 +48,19 @@ def sources(directory):
 
 
 class FlashBackend:
-    def __init__(self):self.backend=JiuwenBackend()
-    async def __call__(self,messages,context,tag):
-        from baseline.runtime import read_model_config
-        if read_model_config()['model']!='deepseek-flash':raise ValueError('Only deepseek-flash is authorized for this study')
-        return await self.backend(messages,context,tag)
+    """Configurable JiuwenBackend wrapper; no longer restricted to a single vendor alias."""
+    def __init__(self, config_dir=None, allowed_models=None):
+        self.config_dir = config_dir
+        self.allowed_models = tuple(allowed_models) if allowed_models else None
+        self.backend = JiuwenBackend(config_dir=config_dir)
+
+    async def __call__(self, messages, context, tag):
+        if self.allowed_models is not None:
+            from baseline.runtime import read_model_config
+            model_name = read_model_config(self.config_dir)['model']
+            if model_name not in self.allowed_models:
+                raise ValueError(f'Model {model_name!r} is not in allowed_models {self.allowed_models}')
+        return await self.backend(messages, context, tag)
 
 
 class DigitsProfile(ConnectedProfile):

@@ -195,8 +195,9 @@ The interval maximum is evaluated at its endpoints and, when $A<0$, at $p_*=-B/(
         marker=r'\section{Experimental Setup}'
         if marker not in tex:raise ValueError('Missing equation insertion anchor')
         atomic_write(path,tex.replace(marker,block+'\n'+marker))
+        from .latex_utils import pdflatex_command
         for _ in range(2):
-            result=subprocess.run(['pdflatex','-interaction=nonstopmode','-halt-on-error','-disable-installer','paper.tex'],cwd=paper,capture_output=True,text=True,timeout=90)
+            result=subprocess.run(pdflatex_command('pdflatex', 'paper.tex'),cwd=paper,capture_output=True,text=True,timeout=90)
             atomic_write(paper/'compile_diagnostics.txt',result.stdout+result.stderr)
             if result.returncode:raise ValueError('Equation compilation failed; see local diagnostics')
         compiled['files']={str(p.relative_to(self.directory)):file_digest(p) for p in (paper/'paper.pdf',path)}

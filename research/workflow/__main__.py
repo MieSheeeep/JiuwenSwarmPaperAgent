@@ -27,7 +27,32 @@ def main():
     inspect=subs.add_parser('inspect-paper');inspect.add_argument('--pdf',required=True)
     approve=subs.add_parser('approve-paper');approve.add_argument('--pdf',required=True);approve.add_argument('--note',required=True)
     subs.add_parser('release')
+    tourn=subs.add_parser('tournament',help='Run TopicTournament admission and optional auto-fallback orchestration')
+    tourn.add_argument('--literature-file',required=True)
+    tourn.add_argument('--auto-fallback',action='store_true')
+    tourn.add_argument('--max-fallbacks',type=int,default=2)
+    tourn.add_argument('--oop-domination-margin',type=float,default=0.05)
+    tourn.add_argument('--min-novelty',type=float,default=3.5)
+    tourn.add_argument('--min-significance',type=float,default=3.0)
     args=parser.parse_args()
+    if args.command=='tournament':
+        from research.discovery import load_literature_file, _topic_candidates
+        from .tournament import TopicTournament
+        pack=load_literature_file(args.literature_file)
+        candidates=_topic_candidates(pack)
+        res=TopicTournament.evaluate_pool(candidates,min_novelty=args.min_novelty,min_significance=args.min_significance)
+        print(json.dumps({
+            'admitted':res.admitted,
+            'winner':res.winner.id if res.winner else None,
+            'alternatives':[c.id for c in res.alternatives],
+            'rejected':[c.id for c in res.rejected],
+            'auto_fallback':args.auto_fallback,
+            'max_fallbacks':args.max_fallbacks,
+            'oop_domination_margin':args.oop_domination_margin,
+            'rankings':res.admission.rankings,
+            'summary':res.summary,
+        },ensure_ascii=False,indent=2))
+        return
     workflow=(Workflow.create(args.project,args.topic,
               constraints=json.loads(Path(args.constraints).read_text(encoding='utf-8')) if args.constraints else {},
               max_calls=args.max_calls,max_tokens=args.max_tokens)

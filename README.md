@@ -1,138 +1,81 @@
 # JiuwenSwarmPaperAgent
 
-基于 JiuwenSwarm 的科研论文自动生成系统：离线可复现主干 → 可选真实 LLM 写作 → 上下文隔离冷审 → 四层出版质检。仓库按「核心项目 / 测试套件 / 无关归档」三分层组织。
+基于华为 **openJiuwen / JiuwenSwarm** 的科研论文自动生成系统：支持 **Agent 记忆引擎与上下文预算（`agent_memory`）**、**Pilot 剪枝与决策成本审计（`pilot_pruning`）** 等多主题路由，覆盖「文献包/检索 → 选题锦标赛 → 事前验收协议 → 探针剪枝 → 确定性/模型实验 → 证据台账 → 离线/真模型写作 → 上下文隔离冷审 → 四层自动化出版质检 → ICLR 2026 交付导出」全链路。
 
-## 一、三分层目录导览
+---
 
-| 层级 | 目录/文件 | 内容 | 运行边界 |
-|---|---|---|---|
-| **核心可运行项目** | `research/` | 11 阶段状态机、文献路由、实验执行器、写作、冷审、四层质检 | 参与全部生成链路 |
-| | `baseline/` | 模型配置读取、token 计数等基础运行时 | 参与运行 |
-| | `datasets/` | 离线数据缓存（`pilot_pruning/*.npz`） | 零网络复现依赖 |
-| | `frontend/`、`workbench/` | 本地中文工作台（只读查看实验与论文） | 不产生 API 消耗 |
-| | `scripts/` | 8 个核心运行与环境脚本（生成、研究、启动、上游准备） | 可执行 |
-| | `sources/` | 文献清单与阅读笔记 | 数据输入 |
-| | `upstream/` | 固定版本上游子模块 | 框架贡献基准 |
-| | `upstream_jiuwen_rails/` | 上游 Rail 文件的离线扁平副本 | submodule 缺失时兜底 |
-| | `output/` | 冻结证据与运行产物（`output/runs/` 不入库） | 只读证据 + 本地运行 |
-| **自动化测试套件** | `tests/`、`pytest.ini` | `offline_core` 47 项 + `e2e_offline` 2 项，共 49 项 | 独立命令运行，不依赖外部服务 |
-| **项目无关及历史归档** | `extras/ppt_tooling/` | `ppt-master` 工具链与课程 PPT/Word 生成脚本 | 不参与运行与测试 |
-| | `extras/legacy_group14/` | 第 14 组历史旧组号材料 | 仅存档 |
-| | `extras/process_logs/` | 阶段日志、`superpowers/`、讲稿草稿、其他历史文档 | 仅存档 |
+## 一、核心目录导览
 
-### `docs/` 保留策略
+| 层级 | 目录/文件 | 内容 |
+|---|---|---|
+| **核心可运行项目** | `research/` | 11 阶段契约状态机、多主题路由、`paper_agent.py` 双模主干、冷审与顶会面板、四层质检、交付打包器 |
+| | `skills/jiuwenswarm-paper-agent/` | 原生 JiuwenSwarm 科研 Team Skill（`SKILL.md` + `config/team_config.yaml`） |
+| | `upstream_jiuwen_rails/` & `output/framework_contribution.patch` | 3 类 JiuwenSwarm Harness Rail 扩展（`ContextBudgetRail`、`VersionedMemoryRail`、`FrozenMessagesRail`）补丁与离线副本 |
+| | `baseline/`、`datasets/`、`sources/` | 基础运行时、冻结离线数据缓存与文献参考资料 |
+| | `workbench/`、`frontend/` | 本地中文可视化工作台（只读查看实验、账本与论文，不产生 API 消耗） |
+| **官方赛题交付文档** | `docs/architecture.md`、`docs/module_call.md`、`docs/innovation.md` | 架构设计、openJiuwen 模块调用、核心创新点说明 |
+| | `framework_contribution.md`、`resource_report.md`、`提交说明.md` | 框架贡献与 PR 指引、全口径资源总账、赛题提交目录与核对清单 |
+| **自动化测试套件** | `tests/`、`pytest.ini` | 离线核心回归 + 跨主题端到端生成与四层质检测试（零网络、零费用） |
+| **历史归档** | `extras/` | 历史阶段日志、旧组号材料与课程文档脚本（已清理 38MB 第三方 `ppt-master` 冗余资产） |
 
-`docs/` 顶层只放核心技术文档与终版材料。以下文件虽不在核心白名单，但被 `research/` 代码硬编码引用，按红线**保持原位**：
-
-| 文件 | 引用位置 |
-|---|---|
-| `external_benchmark_protocol.md` | `research/claim_revision.py` |
-| `retrieval_upgrade.md` | `research/claim_revision.py` |
-| `competition_optimization_scorecard.md` | `research/package_release.py` |
-| `memory_release_20261016.md` | `research/package_release.py` |
-| `research_system_v2_design.md` | `research/package_release.py` |
-| `review_followup_20261016.md` | `research/package_release.py` |
-| `research_upgrade_20261106.md` | `research/package_upgrade.py` 说明引用 |
-| `innovation.md`、`module_call.md` | `research/workflow/delivery.py` 打包路径约定 |
+---
 
 ## 二、快速复现
 
-### 0. 前置
-
-Python 3.12。安装依赖：
-
+### 1. 环境自检（零费用）
 ```bash
-python -m pip install -r requirements-baseline.txt
+python -m research doctor --skip-api-probe
 ```
 
-### 1. 运行环境自检
-
+### 2. 一键离线生成 Agent 记忆与上下文预算论文（贴合赛题 Agent 方向，4 层质检全 PASS）
 ```bash
-python -m research doctor
+python -m research generate \
+  --study agent_memory \
+  --literature-file tests/fixtures/agent_memory_literature_pack.json \
+  --output-dir output/runs/agent_memory_offline
 ```
 
-输出 `python`、`openjiuwen`、`api`（缺少 Key 时返回 `missing_api_key`）、`pdflatex` 的 JSON 能力报告。
-
-### 2. 离线生成一篇论文（pilot_pruning，零外部依赖）
-
+### 3. 一键离线生成 Pilot 剪枝与决策成本审计论文（跨主题演示）
 ```bash
-python -m research generate --study pilot_pruning \
+python -m research generate \
+  --study pilot_pruning \
   --literature-file tests/fixtures/sample_literature_pack.json \
-  --output-dir output/runs/demo_offline
+  --output-dir output/runs/pilot_pruning_offline
 ```
 
-产物包含 `paper.md`、`paper.tex`、图件、证据账本、冷审记录、`verification/verification_report.json` 与 `GENERATION_REPORT.md`。
-
-### 3. digits 路由与安全门禁演示
-
+### 4. 运行选题锦标赛筛选（`TopicTournament` + `TopicGate`）
 ```bash
-python -m research generate --study digits \
-  --literature-file tests/fixtures/sample_literature_pack.json \
-  --output-dir output/runs/digits_offline
+python -m research.workflow --project output/runs/tournament_demo tournament \
+  --literature-file tests/fixtures/agent_memory_literature_pack.json \
+  --auto-fallback --oop-domination-margin 0.05
 ```
 
-说明：`--study` 是路由偏好，实际执行器以生成的 `protocol.json` 为准。示例文献包候选命中 `pilot_pruning` 执行器；digits 专用实验需要自定义候选与数据，超出内置模板的候选会停在 `implementation_required` 并输出 `method_program.json`，不会伪造成果。
-
-### 4. 接入真实大模型（DeepSeek / OpenAI）
-
-PowerShell：
-
+### 5. 接入真实大模型与 openJiuwen SDK（环境变量注入 Key）
 ```powershell
 $env:API_KEY = "sk-your-key"
 $env:API_BASE_URL = "https://api.deepseek.com"
 $env:MODEL_NAME = "deepseek-chat"
-python -m research generate --study pilot_pruning --output-dir output/runs/demo_live --enable-model
+python -m research generate --study agent_memory `
+  --literature-file tests/fixtures/agent_memory_literature_pack.json `
+  --output-dir output/runs/agent_memory_live --enable-model --use-sdk --max-budget-usd 0.50
 ```
+* 支持 `API_KEY` / `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`，默认预算护栏 `--max-budget-usd 0.50`；
+* `--use-sdk` 在检测到 `openjiuwen` 时自动经 `OpenJiuwenSDKGateway`（`ReActAgent + FrozenMessagesRail`）调用，未安装时诚实降级并写入 `fallback_reasons`；加 `--strict-live` 则严格非 0 退出；
+* `--compile-pdf` 自动适配 Linux TeX Live 与 Windows MiKTeX（不再硬编码 `-disable-installer`）。
 
-bash：
-
-```bash
-export API_KEY="sk-your-key"
-export API_BASE_URL="https://api.deepseek.com"
-export MODEL_NAME="deepseek-chat"
-python -m research generate --study pilot_pruning --output-dir output/runs/demo_live --enable-model
-```
-
-密钥只从运行期环境变量读取（`API_KEY` → `DEEPSEEK_API_KEY` → `OPENAI_API_KEY`）；默认预算护栏 `--max-budget-usd 0.50`；失败自动降级并在 `generation_trace.json` 记录 `fallback_reasons`，加 `--strict-live` 则立即非 0 退出。
-
-### 5. 测试套件
-
+### 6. 运行自动化测试套件
 ```bash
 python -m pytest -m "offline_core or e2e_offline" -q --tb=short
 ```
 
-期望：**49 passed**。测试只使用本地数据与 `tests/fixtures/`，不访问网络、不调用模型。
-
-### 6. 可选 PDF 编译
-
-```bash
-python -m research generate --study pilot_pruning \
-  --literature-file tests/fixtures/sample_literature_pack.json \
-  --output-dir output/runs/demo_pdf --compile-pdf
-```
-
-有 `pdflatex` 时产出 `paper.pdf` 并触发 PDF 审计；缺失或失败时保留 TeX/图件，日志写入 `verification/pdflatex_error.log`，`pdf_compile_mode=fallback_tex_only`。
+---
 
 ## 三、证据溯源与科学边界
 
-| 证据 | 位置 | 来源 | 边界 |
-|---|---|---|---|
-| 现场实跑产物 | `output/runs/<run_id>/` | 本机一条 `generate` 命令生成，含证据账本与四层质检 | 不入库，可随时重跑；不代表外部评审 |
-| 历史冻结高分证据 | `output/paper/`、`docs/external_reviews/` | 第三轮 8 页 ICLR 论文与 Stanford Agentic Reviewer 4.9/5.0 | 冻结只读，代表当时稿件；不代表录用或真实创新性 |
-| 第三方质检技能包 | `research/skillpacks/open-research-skills/` | 上游开源技能包，只读子进程调用 | 不修改源码；校验器发现的真实问题必须修生成逻辑而非放宽规则 |
+| 证据类别 | 位置 | 说明与边界 |
+|---|---|---|
+| 现场端到端产物 | `output/runs/<run_id>/` | 一条 `generate` 命令生成完整论文、图件、证据账本与四层质检（`L1–L4`）；不入库，可随时重跑 |
+| 历史冻结论文与评审 | `output/review_upgrade_20261106/paper/`、`output/paper/`、`docs/external_reviews/` | 保留历史记忆升级稿、初版基线稿与第三轮 Pilot 审计论文的 Stanford Agentic Reviewer **4.9 / 10** 盲审全文（私有 Token 已从公开仓库脱敏移除）；不代表 ICLR 录用或最终赛题总分 |
+| 第三方质检技能包 | `research/skillpacks/open-research-skills/` | 固定提交只读调用，不修改第三方校验器源码 |
 
-统一科学边界：
-
-- 文献阅读为摘要/文档级，不能证明新颖性。
-- 实证重放条件于有限基准预测，不代表总体真值。
-- 离线模式不调用模型；`--enable-model` 可切换真实模型，失败按 `fallback_reasons` 诚实降级。
-- 超出内置执行器的主题返回 `implementation_required`，不生成实验结果。
-
-## 四、架构与文档
-
-- 架构与阶段说明：[docs/architecture.md](docs/architecture.md)、[docs/research_framework.md](docs/research_framework.md)
-- 文献到计划：[docs/literature_to_plan.md](docs/literature_to_plan.md)
-- 技能包接入：[docs/open_research_skills_integration.md](docs/open_research_skills_integration.md)
-- 快速使用手册：[docs/PAPER_AGENT_QUICKSTART.md](docs/PAPER_AGENT_QUICKSTART.md)
-
-历史阶段日志、旧组号材料与课程 PPT 工具链统一存放于 `extras/`，不影响核心运行与测试。
+统一科学边界：摘要级文献阅读不证明全局新颖性；离线确定性基准不替代真实大规模在线模型评测；超出已注册执行器的主题返回 `implementation_required` 并输出 `method_program.json`，绝不编造实验结果。

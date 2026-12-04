@@ -3,9 +3,9 @@
 - **评审目标会议**：ICLR (ICLR 2026 规范)
 - **提交时间**：2026-11-08T06:59:12.461296
 - **出分时间**：2026-11-08T07:03:19.006333
-- **综合打分**：**4.9 / 10**
-- **送审 Token**：6ZtvxO58wvyHxff-aQ1KZrPt3VPGupaSuP9QE86Zsw
-- **在线查阅链接**：https://paperreview.ai/review?token=f6ZtvxO58wvyHxff-aQ1KZrPt3VPGupaSuP9QE86Zsw
+- **综合打分**：**4.9 / 10**（ICLR 10 分制，审稿意见为 Reject，需进一步强化基线与真实 Agent 轨迹实证）
+- **送审 Token**：`[REDACTED — 私有 Access Token 不得入库，提交时请放在本地 AgenticReviewer/PaperReview-AccessToken.txt]`
+- **在线查阅链接**：`[REDACTED — 请通过本地私有 Token 访问 https://paperreview.ai]`
 
 ---
 
