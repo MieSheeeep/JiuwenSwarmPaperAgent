@@ -12,7 +12,7 @@
 | **R2：Agent 记忆引擎全面升级（2026-11-06）** | `deepseek-flash` + `Pro` | 3,688 | 2,331,472 | 本地批量执行 | `output/review_upgrade_20261106/`（见 `extras/process_logs/dated/research_upgrade_release_20261106.md`） | 2,770 回答条件 + 850 语义判断 + 17 写作；另有 3 次响应前失败留有 30,000 Token 保守准入预留 |
 | **R3：统一框架 Flash 技能写作与冷审（2026-11-07）** | `deepseek-flash` | 12（新写作/冷审） | 275,319 | 本地执行 | `extras/process_logs/dated/framework_skills_flash_run_20261107.md` | 复用上一轮 138 次实验回答（106,291 Token），新项目 12 次调用涵盖提纲、正文、5+1 冷审与修订 |
 | **R4：手写数字抗干扰拒答研究（2026-11-07）** | 本地 CPU 训练 + `deepseek-flash` | 6 | 84,129 | 本地 CPU 2 线程 | `extras/process_logs/dated/digits_reliability_run_20261107.md` | 5 个 MLP 从头训练零 API 消耗；文献/写作/审查共 6 次调用，低于 100,000 Token 预算上限 |
-| **R5：特征缺失 PilotGate 早停止损实测（2026-11-08）** | 本地 CPU + `deepseek-flash` | 12 | 8,531 | ~25 s | `docs/第6组项目汇报逐页讲稿_终版.md` | 探针检测候选被 `HistGradientBoosting` 压制，触发 `no_go / pruned`，相对 100,000 Token 预估全量上限节约约 91.5% 预算 |
+| **R5：特征缺失 PilotGate 早停止损实测（2026-11-08）** | 本地 CPU + `deepseek-flash` | 12 | 8,531 | ~25 s | `extras/legacy_nov2026/第6组项目汇报逐页讲稿_终版_20261108.md` | 探针检测候选被 `HistGradientBoosting` 压制，触发 `no_go / pruned`，相对 100,000 Token 预估全量上限节约约 91.5% 预算 |
 | **R6：Pilot 剪枝与决策成本审计（4.9/10 送审稿，2026-11-08）** | 本地精确积分 + `deepseek-flash` | 17 | 436,410 | 本地 CPU | `docs/external_reviews/pilot_pruning_review_4.9.md` | 全口径含选题、写作与多轮审查（不仅计入单次写作 ~6,500 Token） |
 | **R7：Agent 双时间记忆基准离线端到端（当前版本）** | 确定性离线执行器（可选 `--enable-model`） | 0（离线） | 0（离线） | ~1.5 s | `python -m research generate --study agent_memory` | 3,024 组评测条件 + 2 图 + ICLR TeX + 四层质检全通过（`PASS`）；开启 `--enable-model` 默认受 `--max-budget-usd 0.50` 护栏约束 |
 
