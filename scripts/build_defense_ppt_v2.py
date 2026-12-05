@@ -1211,11 +1211,11 @@ def build_deck():
 
     register_notes(
         s, 17, '现场复现演示流程与官方标准交付目录', '45 秒',
-        '这一页方便各位老师课后或现场直接检验我们的系统。左侧 4 条命令全部支持零费用离线运行：第一步用 doctor 自检环境；第二步跑选题锦标赛；第三步用一条 generate 命令在 2 秒内产出完整英文 Agent 记忆论文 TeX、2 张高清图件与 L1–L4 全 PASS 质检报告；第四步用 pytest 复核测试套件。'
-        '右侧是严格按 CCF BDCI 赛题约定整理好的最终提交包目录树：6 份官方必需文档已全部按最新代码重写完毕，delivery.py 白名单打包器也已同步升级，保证密钥与无关缓存绝不混入。',
+        '这一页方便各位老师课后或现场直接检验我们的系统。左侧 4 条命令全部支持零费用离线运行，我们也打包成了一键脚本 scripts/run_live_demo.ps1：第一步用 doctor 自检环境；第二步跑选题锦标赛；第三步 2 秒内产出完整英文 Agent 记忆论文 TeX、2 张高清图件与 L1–L4 全 PASS 质检报告；第四步用 pytest 复核测试套件。'
+        '同时我们已经用本机 LaTeX 引擎真实编译出了 4 页双盲 ICLR 2026 PDF 成品（docs/papers/agent_memory_iclr2026_preview.pdf，含 audit_pdf 5/5 全 PASS），也编译好了本地中文 Web 工作台（scripts/start_workbench.ps1），随时可以切换展示。右侧是严格按 CCF BDCI 赛题约定整理好的最终提交包目录树，6 份官方必需文档与 delivery.py 白名单打包器全部就绪。',
         '接下来向老师汇报第 6 组五位成员的分工产出，以及我们对项目局限和后续行动的诚实规划。',
         [('现场演示如果断网了能跑吗？',
-          '完全可以！这 4 条核心演示命令都不需要外网和 API Key，在断网的答辩教室里 30 秒内就能全部跑完并打开生成的 paper.tex、图表与 verification_report.json。')]
+          '完全可以！run_live_demo.ps1 里的全部演示步骤与 start_workbench.ps1 本地中文工作台都不需要外网和 API Key，在断网的答辩教室里 20 秒内就能跑完并直接打开编译好的 4 页 ICLR PDF、定量图件与 verification_report.json。')]
     )
 
     # =========================================================================
@@ -1249,14 +1249,14 @@ def build_deck():
     add_rect(s, 7.52, 1.24, 5.26, 5.58, fill=C_CARD, line=C_BORDER)
     add_text(s, 7.75, 1.40, 4.85, 0.34, '诚实局限与答辩后 4 项收尾清单', size=13, bold=True, color=C_NAVY)
     todos = [
-        ('01 · 合并整改分支到 GitHub 主干', C_BLUE,
-         '本次升级已提交在本地 fix/competition-readiness 分支（e533143），需仓库管理员开通写权限或通过 Fork PR 合并回 main。'),
-        ('02 · 真模型终稿编译 PDF 与外部盲审', C_EMERALD,
-         '在安装 pdflatex（或 Overleaf）并配置 API_KEY 后生成 agent_memory 终稿 paper.pdf，送 paperreview.ai 获取最新评分与私有 Access Token。'),
+        ('01 · 已完成代码合主干与 PDF / 工作台交付', C_EMERALD,
+         '全部升级已通过 PR #5 合入 GitHub main；已完成 4 页 ICLR 2026 PDF 编译（5/5 审计 PASS）与中文 Web 工作台构建，随时可现场演示。'),
+        ('02 · 接入真模型润色并送审 paperreview.ai', C_BLUE,
+         '当前 PDF 为离线确定性基准版；配置真实 API_KEY 与 --use-sdk 产出最终润色稿后，上传 Stanford Agentic Reviewer 获取对应私有 Access Token。'),
         ('03 · 提交 openJiuwen 官方上游 PR', C_CYAN,
-         '按 framework_contribution.md 第五节模板，基于 8 文件干净补丁向 openJiuwen/jiuwenswarm 提 PR 并回填真实 PR 链接。'),
-        ('04 · 赛后 AtomGit 开源与更强实证扩展', C_AMBER,
-         '按赛题约定开源至 AtomGit openJiuwen/agent-store；学术上继续补充 Newcombe 配对区间与真实 Agent 开放域轨迹验证。'),
+         '按 framework_contribution.md 第五节模板，由队长用个人账号基于 8 文件干净补丁向 openJiuwen/jiuwenswarm 提 PR 并回填真实 PR 链接。'),
+        ('04 · 赛后 AtomGit 开源与开放域实证扩展', C_AMBER,
+         '按赛题约定开源至 AtomGit openJiuwen/agent-store；学术上继续补充 Newcombe 配对区间与真实 Agent 开放域对话轨迹验证。'),
     ]
     for i, (t, col, desc) in enumerate(todos):
         ty = 1.88 + i * 1.20
@@ -1268,10 +1268,10 @@ def build_deck():
     register_notes(
         s, 18, '第 6 组成员分工产出与诚实局限/后续计划', '45 秒',
         '左侧是第 6 组五位同学的具体分工与对应代码、测试、文档产出，每位同学的工作都落在仓库实处；我们也如实说明开发过程合理使用了大模型与开发工具辅助，团队负责核心设计、实验组织与严格复核。'
-        '右侧是我们对当前局限与收尾工作的透明清单：第一，将本次升级的 fix/competition-readiness 分支合并回 GitHub 主干；第二，在有 API Key 与 LaTeX 的环境下跑出 agent_memory 终稿 PDF 并重送 Stanford Agentic Reviewer 冲高分；第三，用队长账号基于干净补丁向 openJiuwen 提上游 PR；第四，赛后开源至 AtomGit 并继续扩展开放域真实 Agent 轨迹评测。',
+        '右侧是我们对当前完成状态与赛后收尾的透明清单：第一，全部工程升级已通过 PR #5 合并至 GitHub 主干，并已完成 4 页 ICLR 2026 PDF 真实编译（含 audit_pdf 5/5 通过）与本地中文 Web 工作台构建；第二，当前 PDF 为离线确定性基准版，若用于正式赛题终稿提报，还需接入真实 API_KEY 润色并上传 Stanford Agentic Reviewer 获取新论文一一对应的私有 Access Token；第三，由队长用个人账号基于 8 文件干净补丁向 openJiuwen 提交上游 PR；第四，赛后开源至 AtomGit 并继续扩展开放域真实 Agent 轨迹评测。',
         '最后用一页总结本次项目的核心工程收获，感谢各位老师。',
-        [('老师问：你们怎么保证答辩前能把终稿 PDF 跑出来？',
-          '我们的 paper.tex 与两张定量图件已经全部通过 L1–L4 四层质检并可 2 秒本地生成，只要把生成目录里的 paper.tex、figures/*.png 和 iclr2026_conference.sty 直接拖进 Overleaf 就能 10 秒编译出标准 ICLR 2026 PDF；接入 DeepSeek API 也只需配置环境变量即可一键切换真模型润色。')]
+        [('老师问：你们现在这份 PDF 已经送过 Stanford Agentic Reviewer 了吗？',
+          '非常诚实向老师汇报：目前有 4.9/10 官方盲审实绩的是第三轮 Pilot 剪枝论文，而第四轮最新编好的 4 页 agent_memory ICLR PDF 已通过全部 5 项本地出版质检（含 audit_pdf），它是离线确定性基准版，尚未做真模型润色和上传 paperreview.ai，我们绝不把旧论文的 Token 张冠李戴到新论文上。')]
     )
 
     # =========================================================================
