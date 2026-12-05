@@ -12,14 +12,29 @@ from uuid import uuid4
 from .tree import dump
 
 
-RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
-FIGURES = {"evolution_curve.png", "error_slice_recovery.png"}
+RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
+DOWNLOADS = {"paper.md", "paper.tex", "references.bib"}
+
+
+def local_file(path):
+    """Accept regular artifacts in the run directory, excluding symlinks."""
+    return path.is_file() and path.resolve() == path
+
+
+def read_text(path):
+    try:
+        if local_file(path):
+            return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        pass
+    return ""
 
 
 def read_json(path, fallback=None):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+        text = read_text(path)
+        return json.loads(text) if text else fallback
+    except ValueError:
         return fallback
 
 
@@ -31,18 +46,53 @@ def run_path(root, name):
     return None
 
 
-def launch(output, mode, topic):
-    with (output / "console.log").open("wb") as log:
-        try:
-            command = [sys.executable, "-m", "sci_agent", "run", "--mode", mode,
-                       "--reserved-output", "--output", str(output)]
-            if topic:
-                command.extend(["--topic", topic])
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
-            if result.returncode and not (output / "run_summary.json").exists():
-                raise RuntimeError(f"Runner exited with status {result.returncode}")
-        except (OSError, RuntimeError) as exc:
-            dump(output / "run_summary.json", {"status": "failed", "mode": mode, "error": str(exc)})
+def figure_paths(run):
+    return sorted(path for path in (run / "figures").glob("*.png") if local_file(path))
+
+
+def details(run):
+    def read(relative, fallback=None):
+        return read_json(run / relative, fallback)
+
+    tree = read("evolution_tree.json", {"nodes": [], "champion": None})
+    scripts = {
+        path.relative_to(run).as_posix(): read_text(path)
+        for path in sorted((run / "scripts").glob("exp_v*.py"))
+        if local_file(path)
+    }
+    return {
+        "id": run.name,
+        "summary": read("run_summary.json", {"status": "starting"}),
+        "search": read("literature/search.json"),
+        "papers": read("literature/papers.json", []),
+        "research": read("literature/review_matrix.json"),
+        "proposal": read("proposal.json"),
+        "tree": tree,
+        "scripts": scripts,
+        "results": read("results.json"),
+        "figures": [path.name for path in figure_paths(run)],
+        "paper": read_text(run / "paper.md"),
+        "downloads": sorted(name for name in DOWNLOADS if local_file(run / name)),
+        "review": read("review/cold_review.json"),
+        "revision": read("review/revision_diff.json"),
+    }
+
+
+def launch(output, mode, topic, live_arxiv):
+    command = [sys.executable, "-m", "sci_agent", "run", "--mode", mode,
+               "--reserved-output", "--output", str(output), f"--topic={topic}"]
+    if live_arxiv:
+        command.append("--live-arxiv")
+    try:
+        with (output / "console.log").open("wb") as log:
+            result = subprocess.run(command, cwd=Path(__file__).resolve().parent.parent,
+                                    stdout=log, stderr=subprocess.STDOUT, check=False)
+        summary = read_json(output / "run_summary.json", {})
+        if not isinstance(summary, dict) or summary.get("status") not in {"complete", "failed"}:
+            raise RuntimeError(f"Runner exited with status {result.returncode}. See console.log.")
+    except (OSError, RuntimeError, ValueError) as exc:
+        dump(output / "run_summary.json",
+             {"status": "failed", "mode": mode, "topic": topic, "error": str(exc)})
 
 
 def make_server(runs_dir, port=8765):
@@ -50,72 +100,88 @@ def make_server(runs_dir, port=8765):
     root.mkdir(parents=True, exist_ok=True)
 
     class Handler(BaseHTTPRequestHandler):
-        def reply(self, status, content, mime="application/json; charset=utf-8"):
+        def reply(self, status, content, mime="application/json; charset=utf-8", filename=None):
             body = content if isinstance(content, bytes) else json.dumps(content).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+            )
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.end_headers()
             self.wfile.write(body)
 
+        def trusted_host(self):
+            return self.headers.get("Host") in {
+                f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}",
+            }
+
         def do_GET(self):
+            if not self.trusted_host():
+                return self.reply(403, {"error": "The console accepts local requests only"})
             route = unquote(urlsplit(self.path).path)
             if route == "/":
                 return self.reply(200, HTML.encode("utf-8"), "text/html; charset=utf-8")
             if route == "/api/runs":
                 runs = []
-                for entry in sorted(root.iterdir(), key=lambda path: path.stat().st_mtime, reverse=True):
-                    path = run_path(root, entry.name)
-                    if path is None:
+                for entry in root.iterdir():
+                    run = run_path(root, entry.name)
+                    if run is None:
                         continue
-                    summary = read_json(path / "run_summary.json")
-                    if summary is not None or (path / "console.log").is_file():
-                        runs.append({"id": path.name, **(summary or {"status": "starting"})})
-                return self.reply(200, runs)
+                    summary = read_json(run / "run_summary.json")
+                    if not isinstance(summary, dict):
+                        if not local_file(run / "console.log"):
+                            continue
+                        summary = {"status": "starting"}
+                    runs.append((run.stat().st_mtime, {**summary, "id": run.name}))
+                return self.reply(200, [summary for _, summary in sorted(runs, key=lambda item: item[0], reverse=True)])
             parts = route.strip("/").split("/")
             if parts[:2] == ["api", "runs"] and len(parts) in {3, 5}:
-                path = run_path(root, parts[2])
-                if path is not None and len(parts) == 3:
-                    paper = path / "paper.md"
-                    return self.reply(200, {
-                        "id": path.name, "summary": read_json(path / "run_summary.json", {"status": "starting"}),
-                        "tree": read_json(path / "evolution_tree.json", {"nodes": [], "champion": None}),
-                        "paper": paper.read_text(encoding="utf-8") if paper.is_file() else "",
-                        "review": read_json(path / "cold_review.json"),
-                        "figures": sorted(name for name in FIGURES if (path / "figures" / name).is_file()),
-                    })
-                if path is not None and len(parts) == 5 and parts[3] == "figures" and parts[4] in FIGURES:
-                    figure = path / "figures" / parts[4]
-                    if figure.is_file():
+                run = run_path(root, parts[2])
+                if run is not None and len(parts) == 3:
+                    return self.reply(200, details(run))
+                if run is not None and parts[3] == "figures":
+                    figure = next((path for path in figure_paths(run) if path.name == parts[4]), None)
+                    if figure:
                         return self.reply(200, figure.read_bytes(), "image/png")
+                if run is not None and parts[3] == "download" and parts[4] in DOWNLOADS:
+                    artifact = run / parts[4]
+                    if local_file(artifact):
+                        return self.reply(200, artifact.read_bytes(), "text/plain; charset=utf-8", artifact.name)
             return self.reply(404, {"error": "Not found"})
 
         def do_POST(self):
             if urlsplit(self.path).path != "/api/runs":
                 return self.reply(404, {"error": "Not found"})
-            allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
-            if (self.headers.get("Host") not in allowed or
-                    self.headers.get("Origin") not in {None, *(f"http://{host}" for host in allowed)}):
+            if (not self.trusted_host() or
+                    self.headers.get("Origin") not in {None, f"http://{self.headers.get('Host')}"}):
                 return self.reply(403, {"error": "The run endpoint accepts local requests only"})
             if self.headers.get_content_type() != "application/json":
                 return self.reply(415, {"error": "Expected JSON"})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 8192:
+                if not 0 < size <= 16384:
                     raise ValueError
                 request = json.loads(self.rfile.read(size))
-                mode, topic = request["mode"], request.get("topic", "").strip()
-                if mode not in ("demo", "live") or len(topic) > 1000:
+                mode, topic = request["mode"], request["topic"].strip()
+                live_arxiv = request.get("live_arxiv", False)
+                if (mode not in ("offline", "live") or not 0 < len(topic) <= 1000
+                        or "\0" in topic or not isinstance(live_arxiv, bool)):
                     raise ValueError
+                topic.encode("utf-8")
             except (ValueError, AttributeError, KeyError, TypeError):
-                return self.reply(400, {"error": "Expected a demo/live mode and optional topic"})
+                return self.reply(400, {"error": "Enter a topic and choose offline or live mode"})
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             output = root / f"{mode}-{stamp}-{uuid4().hex[:8]}"
             output.mkdir()
             (output / "console.log").touch()
-            Thread(target=launch, args=(output, mode, topic), daemon=True).start()
+            Thread(target=launch, args=(output, mode, topic, live_arxiv), daemon=True).start()
             return self.reply(202, {"id": output.name})
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -124,213 +190,497 @@ def make_server(runs_dir, port=8765):
 HTML = r"""<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sci Agent | Research Console</title>
 <style>
-:root{color-scheme:light;--bg:#edf1f5;--paper:#fcfdff;--ink:#152433;--muted:#526678;--line:#d5dfe8;--accent:#075b68;--soft:#e0f1ef}
-[data-theme=dark]{color-scheme:dark;--bg:#101821;--paper:#172330;--ink:#e9f0f7;--muted:#aabbd0;--line:#304252;--accent:#7de0d4;--soft:#1a363a}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
-main{max-width:1320px;margin:auto;padding:40px clamp(18px,5vw,68px) 70px}
-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
-h1,h2,h3,p{margin:0}h1{font:clamp(34px,6vw,65px)/1 Georgia,serif;letter-spacing:-.045em;margin:8px 0 11px}
-h2{font:25px/1.2 Georgia,serif;margin-bottom:15px}h3{font-size:14px;margin:15px 0 6px}
-small,.muted{color:var(--muted)}.brand{color:var(--accent);font-weight:750;letter-spacing:.08em}
-.controls,.card{background:var(--paper);border:1px solid var(--line);border-radius:15px;padding:20px}
-.controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:28px 0 12px}
-label{display:grid;gap:4px;font-size:13px;font-weight:650}.topic{flex:1;min-width:200px}
-button,select,input{font:inherit;color:var(--ink);padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);min-height:40px}
-button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:var(--accent);background:var(--soft)}
-.primary{background:var(--soft);color:var(--accent);font-weight:750}
-.status{margin:0 0 18px;color:var(--muted);min-height:24px;overflow-wrap:anywhere}
-.grid{display:grid;grid-template-columns:minmax(290px,.85fr) minmax(0,1.15fr);gap:16px;margin-bottom:16px}
-.sidebar,.wide{min-width:0}.node{display:block;text-align:left;width:100%;border-left:5px solid #64748b}
-.node.draft{border-left-color:#3585d4}.node.debug{border-left-color:#c47a2a}.node.improve{border-left-color:#8c68c4}.node.champion{border-left-color:#21a68b}
-.tree{list-style:none;margin:0;padding:0}.tree .tree{padding-left:14px;margin:6px 0 0 8px;border-left:1px solid var(--line)}
-.tree li{margin:6px 0}.node small{display:block}.plots{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
-.plots img{display:block;width:100%;border-radius:8px;background:white}
-.metrics{display:flex;gap:10px;flex-wrap:wrap}.metric{padding:8px 12px;border-radius:8px;background:var(--soft)}
-.metric strong{display:block}.text{white-space:pre-wrap;overflow-wrap:anywhere}
-pre{background:var(--bg);border-radius:8px;padding:12px;overflow:auto;max-height:340px;margin:0;font-size:12px}
-.add{color:var(--accent)}.remove{color:#c36554}article{max-width:78ch}article p{margin:0 0 10px}
-.lower{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(220px,1fr);gap:16px}
-[hidden]{display:none!important}
-@media(max-width:760px){.grid,.plots,.lower{grid-template-columns:1fr}}
+:root {
+  color-scheme: light;
+  --background: #f4f3ed;
+  --surface: #fffef9;
+  --ink: #172920;
+  --muted: #4f6258;
+  --line: #d7ded3;
+  --accent: #245c49;
+  --accent-dark: #153f32;
+  --wash: #e7efe5;
+  --error: #913525;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--ink);
+  font: 15px/1.6 "Instrument Sans", "Segoe UI", sans-serif;
+}
+main { max-width: 1260px; margin: 0 auto; padding: 30px clamp(18px, 5vw, 68px) 68px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2 {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  line-height: 1.12;
+}
+h1 { font-size: clamp(40px, 7vw, 72px); letter-spacing: -.055em; margin: 25px 0 27px; }
+h2 { font-size: clamp(27px, 4vw, 41px); letter-spacing: -.035em; }
+h3 { font-size: 16px; line-height: 1.45; }
+a { color: var(--accent-dark); text-underline-offset: 3px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.brand { color: var(--accent-dark); font-weight: 750; }
+.brand::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 9px;
+  background: var(--accent);
+  border-radius: 50% 50% 50% 0;
+}
+.history { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#history { width: clamp(125px, 26vw, 270px); }
+form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, .26fr) auto;
+  align-items: end;
+  gap: 11px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: clamp(16px, 3vw, 27px);
+  box-shadow: 0 3px 12px #1729200a;
+}
+label { display: grid; gap: 6px; font-size: 13px; font-weight: 650; }
+input, select, button { color: inherit; font: inherit; }
+input:not([type=checkbox]), select, .primary {
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 7px;
+  padding: 8px 12px;
+}
+button { cursor: pointer; }
+.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  padding-inline: 23px;
+}
+.primary:hover { background: var(--accent-dark); }
+.primary:disabled { opacity: .65; cursor: wait; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.check { display: flex; align-items: center; gap: 8px; width: fit-content; color: var(--muted); }
+input[type=checkbox] { margin: 0; accent-color: var(--accent); }
+.status { color: var(--muted); margin: 12px 0 22px; min-height: 24px; overflow-wrap: anywhere; }
+.status[data-state=failed] { color: var(--error); }
+nav {
+  display: flex;
+  gap: clamp(9px, 3vw, 33px);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  margin-bottom: 20px;
+}
+nav button {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 650;
+  padding: 12px 3px;
+  white-space: nowrap;
+}
+nav button[aria-selected=true] { color: var(--accent-dark); border-color: var(--accent); }
+[hidden] { display: none !important; }
+.card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: clamp(17px, 3vw, 28px);
+}
+.stack { display: grid; gap: 13px; }
+.heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.muted, small, figcaption { color: var(--muted); }
+.source { font-size: 13px; }
+.papers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.papers h3 { margin-bottom: 5px; }
+.papers details { margin-top: 12px; }
+summary { cursor: pointer; font-weight: 650; color: var(--accent-dark); }
+.record { margin: 0; overflow-wrap: anywhere; }
+.record dt { margin-top: 15px; font-weight: 700; }
+.record dd { margin: 2px 0 0; }
+.record .record dt { margin-top: 6px; color: var(--muted); }
+.record p { white-space: pre-wrap; }
+.record ul { margin: 5px 0; padding-left: 21px; }
+.record li + li { margin-top: 7px; }
+.split { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 13px; align-items: start; }
+.controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.controls a { font-size: 13px; font-weight: 650; }
+.results { display: grid; gap: 15px; }
+.table-scroll { overflow: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 7px 10px; border: 1px solid var(--line); }
+th { background: var(--wash); }
+pre {
+  margin: 10px 0 0;
+  max-height: 460px;
+  padding: 14px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--background);
+  font: 12px/1.55 "IBM Plex Mono", Consolas, monospace;
+}
+.addition { color: var(--accent-dark); }
+.removal { color: var(--error); }
+figure { margin: 0; }
+figure img { display: block; width: 100%; border-radius: 4px; background: #fff; }
+figcaption { font-size: 13px; margin-top: 5px; }
+article { display: grid; gap: 14px; overflow-wrap: anywhere; }
+article h2 { margin: 9px 0 4px; }
+article h3 { font-size: 20px; margin-top: 8px; }
+article p { white-space: pre-line; }
+@media (max-width: 740px) {
+  .split, .papers { grid-template-columns: 1fr; }
+  form { grid-template-columns: minmax(0, 1fr) auto; }
+  .topic { grid-column: 1 / -1; }
+  .check { grid-column: 1 / -1; }
+}
 </style>
 </head>
-<body><main>
-<header><div><div class="brand">SCI AGENT</div><h1>Research Console</h1>
-<p class="muted">Diagnose errors, evolve experiments, and inspect the held-out results.</p></div>
-<button id="theme" type="button">Theme</button></header>
-<form id="run" class="controls">
-<label>Mode<select id="mode"><option value="demo">Demo</option><option value="live">Live</option></select></label>
-<label class="topic">Research topic<input id="topic" maxlength="1000" placeholder="Use the benchmark default"></label>
-<button class="primary">Start run</button>
-<label>Run history<select id="history"><option value="">Select a run</option></select></label>
-</form>
-<p id="status" class="status" role="status">Loading runs...</p>
-<div class="grid">
-<section class="card sidebar"><h2>SolutionTree</h2><div id="tree" class="muted">Start a run to see its lineage.</div></section>
-<section class="card wide"><h2 id="node-title">Experiment detail</h2><div id="detail" class="muted">Select a node to inspect its evidence.</div></section>
-</div>
-<div id="plots" class="plots" hidden></div>
-<div class="lower">
-<section class="card"><h2>Manuscript</h2><article id="paper" class="text">The final paper will appear here.</article></section>
-<section class="card"><h2>Cold review</h2><div id="review" class="text">Review appears after writing.</div></section>
-</div>
+<body>
+<main>
+  <header>
+    <div class="brand">Sci Agent</div>
+    <label class="history">Run history <select id="history"><option value="">No runs yet</option></select></label>
+  </header>
+  <h1>Research Console</h1>
+  <form id="run">
+    <label class="topic">Research topic
+      <input id="topic" required maxlength="1000" placeholder="Adaptive context compression for long-horizon agents">
+    </label>
+    <label>Mode
+      <select id="mode"><option value="offline">Offline</option><option value="live">Live</option></select>
+    </label>
+    <button id="start" class="primary" type="submit">Start research</button>
+    <label id="arxiv-option" class="check"><input type="checkbox" id="live-arxiv"> Search arXiv in offline mode</label>
+  </form>
+  <p id="status" class="status" role="status">Loading runs…</p>
+  <nav role="tablist" aria-label="Research artifacts">
+    <button id="literature-tab" role="tab" aria-controls="literature" aria-selected="true">Literature</button>
+    <button id="proposal-tab" role="tab" aria-controls="proposal" aria-selected="false" tabindex="-1">Research proposal</button>
+    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="false" tabindex="-1">Experiments</button>
+    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">Paper &amp; review</button>
+  </nav>
+  <section id="literature" class="stack" role="tabpanel" aria-labelledby="literature-tab" tabindex="0">
+    <div class="heading"><h2>Retrieved papers</h2><p id="source" class="muted source"></p></div>
+    <div id="paper-list" class="papers"><p class="muted">Start a run to retrieve literature.</p></div>
+  </section>
+  <section id="proposal" class="split" role="tabpanel" aria-labelledby="proposal-tab" tabindex="0" hidden>
+    <div class="card"><h2>Research proposal</h2><div id="proposal-content"></div></div>
+    <div class="card"><h2>Literature synthesis</h2><div id="research-content"></div></div>
+  </section>
+  <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0" hidden>
+    <div class="heading"><h2>Experiment evolution</h2><p id="champion" class="source muted"></p></div>
+    <div class="split">
+      <div class="card">
+        <label class="controls">Experiment version <select id="node" disabled></select></label>
+        <div id="node-details"></div>
+      </div>
+      <div class="card results" id="results"></div>
+    </div>
+    <div id="figures" class="papers"></div>
+  </section>
+  <section id="paper" class="stack" role="tabpanel" aria-labelledby="paper-tab" tabindex="0" hidden>
+    <div class="heading"><h2>Final manuscript</h2><div id="downloads" class="controls"></div></div>
+    <div class="split">
+      <article id="manuscript" class="card"></article>
+      <div class="stack">
+        <div class="card"><h3>Cold review</h3><div id="review"></div></div>
+        <div class="card"><h3>Revision</h3><div id="revision"></div></div>
+      </div>
+    </div>
+  </section>
 </main>
 <script>
-const $ = id => document.getElementById(id);
-let runId = "", activeNode = "";
-const create = (tag, value, className) => {
+const byId = id => document.getElementById(id);
+const node = (tag, text, className) => {
   const element = document.createElement(tag);
-  if (value !== undefined) element.textContent = value;
+  if (text !== undefined) element.textContent = text;
   if (className) element.className = className;
   return element;
 };
-function theme(value) {
-  document.documentElement.dataset.theme = value;
-  localStorage.setItem("sci-theme", value);
-  $("theme").textContent = value === "dark" ? "Light theme" : "Dark theme";
+const pretty = key => key.replaceAll("_", " ").replace(/^./, character => character.toUpperCase());
+const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+let activeRun = "";
+let activeNode = "";
+let latestDetail = "";
+let requestNumber = 0;
+
+function setTab(active, focus = false) {
+  for (const tab of tabs) {
+    const selected = tab === active;
+    tab.setAttribute("aria-selected", selected);
+    tab.tabIndex = selected ? 0 : -1;
+    byId(tab.getAttribute("aria-controls")).hidden = !selected;
+  }
+  if (focus) active.focus();
 }
-theme(localStorage.getItem("sci-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-$("theme").onclick = () => theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+for (const [index, tab] of tabs.entries()) {
+  tab.onclick = () => setTab(tab);
+  tab.onkeydown = event => {
+    const steps = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1};
+    if (!Object.hasOwn(steps, event.key)) return;
+    event.preventDefault();
+    setTab(tabs[(steps[event.key] + tabs.length) % tabs.length], true);
+  };
+}
+
 async function request(path, options) {
   const response = await fetch(path, options);
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error || response.statusText);
-  return value;
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
 }
-function field(parent, title, value) {
-  parent.append(create("h3", title));
-  const text = typeof value === "string" ? value : Object.entries(value).map(
-    ([key, item]) => key.replaceAll("_", " ") + ": " + item).join("\n");
-  parent.append(create("div", text, "text"));
-}
-function showNode(node, nodes) {
-  const detail = $("detail");
-  detail.replaceChildren();
-  $("node-title").textContent = node ? "Experiment " + node.node_id : "Experiment detail";
-  if (!node) {
-    detail.textContent = "Select a node to inspect its evidence.";
-    return;
-  }
-  const metrics = create("div", undefined, "metrics");
-  let parent = nodes.find(item => item.node_id === node.parent_id);
-  if (parent?.status === "failed") parent = nodes.find(item => item.node_id === parent.parent_id);
-  for (const [key, label] of [["diag_metrics","Diagnostic"],["select_metrics","Selection"],["test_metrics","Held-out"]]) {
-    const score = node[key]?.accuracy;
-    if (score === undefined) continue;
-    const item = create("div", label, "metric");
-    const previous = parent?.[key]?.accuracy;
-    const delta = previous === undefined ? "" : " (" + ((score - previous) * 100).toFixed(2) + " pp)";
-    item.append(create("strong", (score * 100).toFixed(2) + "%" + delta));
-    metrics.append(item);
-  }
-  detail.append(metrics);
-  field(detail,"Hypothesis",node.hypothesis);
-  if (node.diagnosis?.assessment) field(detail,"Failure diagnosis",node.diagnosis.assessment);
-  if (Object.keys(node.error_slices).length) {
-    const slices = Object.entries(node.error_slices).map(([name,s]) => name.replaceAll("_"," ") +
-      " | " + s.errors + "/" + s.n + " errors").join("\n");
-    field(detail,"Diagnostic slices",slices);
-  }
-  detail.append(create("h3","Python diff"));
-  const code = create("pre");
-  for (const line of node.code_diff.split("\n")) {
-    code.append(create("span", line + "\n", line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : ""));
-  }
-  detail.append(code);
-}
-function showTree(tree) {
-  const container = $("tree");
-  const nodes = tree.nodes;
-  container.replaceChildren();
-  if (!nodes.length) {
-    container.textContent = "Waiting for experiment nodes.";
-    showNode(null, nodes);
-    return;
-  }
-  const winner = tree.champion?.node_id;
-  if (!nodes.some(node => node.node_id === activeNode)) activeNode = winner || nodes.at(-1).node_id;
-  function branch(parentId) {
-    const list = create("ul",undefined,"tree");
-    for (const node of nodes.filter(item => item.parent_id === parentId)) {
-      const item = create("li");
-      const champion = node.node_id === winner;
-      const button = create("button","v" + node.generation + " / " + node.node_id,
-        "node " + node.operator + (champion ? " champion" : ""));
-      button.setAttribute("aria-pressed",node.node_id === activeNode);
-      button.append(create("small",node.operator + " / " + node.status + (champion ? " / Champion" : "")));
-      button.onclick = () => { activeNode = node.node_id; showTree(tree); };
-      item.append(button);
-      if (nodes.some(child => child.parent_id === node.node_id)) item.append(branch(node.node_id));
-      list.append(item);
+
+const message = text => node("p", text, "muted");
+
+function record(value) {
+  if (Array.isArray(value)) {
+    const list = node("ul");
+    for (const item of value) {
+      const entry = node("li");
+      entry.append(record(item));
+      list.append(entry);
     }
     return list;
   }
-  container.append(branch(null));
-  showNode(nodes.find(node => node.node_id === activeNode), nodes);
-}
-function showPaper(markdown) {
-  const article = $("paper");
-  if (!markdown) { article.textContent = "The final paper will appear here."; return; }
-  article.replaceChildren();
-  for (const block of markdown.trim().split(/\n\n+/)) {
-    if (block.startsWith("# ")) article.append(create("h2",block.slice(2)));
-    else if (block.startsWith("## ")) article.append(create("h3",block.slice(3)));
-    else if (!block.startsWith("![")) article.append(create("p",block));
+  if (value && typeof value === "object") {
+    const fields = node("dl", undefined, "record");
+    for (const [key, item] of Object.entries(value)) {
+      const body = node("dd");
+      body.append(record(item));
+      fields.append(node("dt", pretty(key)), body);
+    }
+    return fields;
   }
+  return node("p", value == null ? "—" : String(value));
 }
-async function load(id) {
-  const path = "/api/runs/" + encodeURIComponent(id);
-  const data = await request(path);
-  if (id !== runId) return;
-  $("status").textContent = id + " / " + data.summary.status + (data.summary.error ? " / " + data.summary.error : "");
-  showTree(data.tree);
-  showPaper(data.paper);
-  $("review").textContent = data.review ?
-    (Array.isArray(data.review.findings) ? data.review.findings.join("\n\n") : JSON.stringify(data.review,null,2))
-    : "Review appears after writing.";
-  const plots = $("plots");
-  plots.hidden = !data.figures.length;
-  plots.replaceChildren(...data.figures.map(name => {
-    const caption = name.startsWith("evolution") ? "Evolution curve" : "Slice recovery";
-    const section = create("section",undefined,"card");
-    const img = create("img");
-    img.src = path + "/figures/" + name;
-    img.alt = caption;
-    section.append(create("h2",caption),img);
-    return section;
+
+function table(headers, rows) {
+  const wrapper = node("div", undefined, "table-scroll");
+  const element = node("table");
+  const heading = element.createTHead().insertRow();
+  for (const label of headers) {
+    const cell = node("th", label);
+    cell.scope = "col";
+    heading.append(cell);
+  }
+  const body = element.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    for (const item of row) line.insertCell().textContent = item ?? "—";
+  }
+  wrapper.append(element);
+  return wrapper;
+}
+
+function diffBlock(text) {
+  const content = node("pre");
+  for (const line of text.split("\n")) {
+    const tone = line.startsWith("+") ? "addition" : line.startsWith("-") ? "removal" : "";
+    content.append(node("span", line + "\n", tone));
+  }
+  return content;
+}
+
+function collapsible(label, content) {
+  const element = node("details");
+  element.append(node("summary", label), content);
+  return element;
+}
+
+function showPapers(papers, search) {
+  const sources = {arxiv: "Live arXiv search", file: "Imported literature", offline_fixture: "Offline literature fixture"};
+  const label = search ? sources[search.source] || "Literature source" : "";
+  byId("source").textContent = label ? label + " · " + papers.length + " papers" : "";
+  const list = byId("paper-list");
+  list.replaceChildren();
+  for (const paper of papers) {
+    const card = node("article", undefined, "card");
+    const heading = node("h3", paper.title);
+    if (/^(?:[a-z.-]+\/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?$/i.test(paper.arxiv_id ?? "")) {
+      const link = node("a", paper.title);
+      link.href = "https://arxiv.org/abs/" + paper.arxiv_id;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      heading.replaceChildren(link);
+    }
+    const metadata = [paper.year, ...(paper.authors ?? []), paper.cite_key].filter(Boolean);
+    card.append(heading, node("small", metadata.join(" · ")));
+    if (paper.abstract) card.append(collapsible("Abstract", node("p", paper.abstract)));
+    list.append(card);
+  }
+  if (!papers.length) list.append(message("Retrieved papers will appear here."));
+}
+
+function showNode(data) {
+  const version = byId("node");
+  const detail = byId("node-details");
+  const nodes = data.tree.nodes ?? [];
+  const champion = data.tree.champion?.node_id ?? data.tree.champion;
+  if (!nodes.some(item => item.node_id === activeNode)) activeNode = champion ?? nodes.at(-1)?.node_id;
+  byId("champion").textContent = champion ? "Selected experiment · " + champion : "";
+  version.replaceChildren(...nodes.map(item => {
+    const lineage = item.parent_id ? item.parent_id + " → " : "";
+    return new Option(lineage + item.node_id + (item.status ? " · " + item.status : ""), item.node_id);
+  }));
+  version.disabled = !nodes.length;
+  version.value = activeNode ?? "";
+  const selected = nodes.find(item => item.node_id === activeNode);
+  if (!selected) {
+    detail.replaceChildren(message("Code and diagnosis will appear after execution."));
+    return;
+  }
+  const {node_id, parent_id, code_path, code_diff, ...metadata} = selected;
+  detail.replaceChildren(record(metadata));
+  if (code_path in data.scripts) {
+    detail.append(collapsible("Python source", node("pre", data.scripts[code_path])));
+  }
+  if (code_diff) detail.append(collapsible("Code diff", diffBlock(code_diff)));
+  version.onchange = () => { activeNode = version.value; showNode(data); version.focus(); };
+}
+
+function imageFigure(filename, runUrl, caption) {
+  const figure = node("figure");
+  const image = node("img");
+  image.src = runUrl + "/figures/" + encodeURIComponent(filename);
+  image.alt = caption;
+  image.loading = "lazy";
+  const link = node("a");
+  link.href = image.src;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.append(image);
+  figure.append(link, node("figcaption", caption));
+  return figure;
+}
+
+function showResults(data, runUrl) {
+  const results = byId("results");
+  results.replaceChildren(node("h3", "Selected results"));
+  if (!data.results) results.append(message("Result tables will appear here."));
+  else {
+    const {primary_metric, main_table, ablation_table, failure_analysis} = data.results;
+    results.append(record({primary_metric}));
+    for (const [label, rows] of [["Baseline comparison", main_table], ["Ablations", ablation_table]]) {
+      if (!rows?.length) continue;
+      const keys = [...new Set(rows.flatMap(Object.keys))];
+      results.append(node("h3", label), table(keys.map(pretty), rows.map(row => keys.map(key => row[key]))));
+    }
+    if (failure_analysis) results.append(collapsible("Failure analysis", record(failure_analysis)));
+  }
+  byId("figures").replaceChildren(...data.figures.map(filename => {
+    const card = node("div", undefined, "card");
+    card.append(imageFigure(filename, runUrl, pretty(filename.replace(/\.png$/i, "").replaceAll("-", " "))));
+    return card;
   }));
 }
+
+function markdownCells(line) {
+  return line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(cell => cell.trim().replaceAll("\\|", "|"));
+}
+
+function showPaper(data, runUrl) {
+  byId("downloads").replaceChildren(...data.downloads.map(filename => {
+    const link = node("a", filename);
+    link.href = runUrl + "/download/" + filename;
+    return link;
+  }));
+  const article = byId("manuscript");
+  article.replaceChildren();
+  if (!data.paper) article.append(message("The final paper will appear here."));
+  else {
+    for (const block of data.paper.trim().split(/\n\s*\n/)) {
+      const heading = block.match(/^(#{1,6}) (.+)$/);
+      const figure = block.match(/^!\[([^\]]*)\]\(figures\/([^)]+)\)$/);
+      const lines = block.split("\n");
+      if (heading) article.append(node(heading[1].length === 1 ? "h2" : "h3", heading[2]));
+      else if (figure && data.figures.includes(figure[2])) {
+        article.append(imageFigure(figure[2], runUrl, figure[1]));
+      } else if (lines[0].startsWith("|") && /^\s*\|[\s|:-]+\|\s*$/.test(lines[1] ?? "")) {
+        article.append(table(markdownCells(lines[0]), lines.slice(2).map(markdownCells)));
+      } else article.append(node("p", block));
+    }
+  }
+  byId("review").replaceChildren(data.review ? record(data.review) : message("Review will appear here."));
+  byId("revision").replaceChildren(data.revision ? record(data.revision) : message("Revisions will appear here."));
+}
+
+function render(data, path) {
+  const {summary, papers, search, research, proposal} = data;
+  const statusText = [summary.topic || data.id, pretty(summary.status || "starting"), summary.error];
+  byId("status").textContent = statusText.filter(Boolean).join(" · ");
+  byId("status").dataset.state = summary.status;
+  showPapers(papers, search);
+  byId("proposal-content").replaceChildren(proposal ? record(proposal) : message("The selected proposal will appear here."));
+  byId("research-content").replaceChildren(research ? record(research) : message("Research gaps and candidate ideas will appear here."));
+  showNode(data);
+  showResults(data, path);
+  showPaper(data, path);
+}
+
 async function refresh(force = false) {
+  const sequence = ++requestNumber;
   try {
     const runs = await request("/api/runs");
-    const selected = runs.find(item => item.id === runId);
-    $("history").replaceChildren(new Option("Select a run",""), ...runs.map(
-      item => new Option(item.id + " / " + item.status, item.id)));
-    if (!runId && runs.length) runId = runs[0].id;
-    if (!runId) { $("status").textContent = "No runs yet."; return; }
-    $("history").value = runId;
-    if (force || !selected || ["starting","running"].includes(selected.status) ||
-        !$("status").textContent.startsWith(runId + " / " + selected.status)) await load(runId);
-  } catch (error) { $("status").textContent = error.message; }
+    if (sequence !== requestNumber) return;
+    if (!runs.some(item => item.id === activeRun)) activeRun = runs[0]?.id ?? "";
+    const options = runs.map(item => new Option(item.topic || item.id, item.id));
+    const history = byId("history");
+    history.replaceChildren(...(options.length ? options : [new Option("No runs yet", "")]));
+    if (!activeRun) {
+      byId("status").textContent = "No research runs yet.";
+      return;
+    }
+    history.value = activeRun;
+    const current = runs.find(item => item.id === activeRun);
+    const stamp = activeRun + "/" + current.status;
+    if (!force && stamp === latestDetail && ["complete", "failed"].includes(current.status)) return;
+    const path = "/api/runs/" + encodeURIComponent(activeRun);
+    const data = await request(path);
+    if (sequence !== requestNumber) return;
+    render(data, path);
+    latestDetail = data.id + "/" + data.summary.status;
+  } catch (error) {
+    if (sequence === requestNumber) byId("status").textContent = error.message;
+  }
 }
-$("history").onchange = () => { runId = $("history").value; activeNode = ""; refresh(true); };
-$("run").onsubmit = async event => {
+
+byId("history").onchange = () => { activeRun = byId("history").value; activeNode = ""; refresh(true); };
+byId("mode").onchange = () => { byId("arxiv-option").hidden = byId("mode").value === "live"; };
+byId("run").onsubmit = async event => {
   event.preventDefault();
-  const button = event.submitter;
+  const button = byId("start");
+  const mode = byId("mode").value;
   button.disabled = true;
   try {
-    const data = await request("/api/runs",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({mode:$("mode").value,topic:$("topic").value})});
-    runId = data.id;
+    const submission = {mode, topic: byId("topic").value, live_arxiv: mode === "offline" && byId("live-arxiv").checked};
+    const data = await request("/api/runs", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(submission),
+    });
+    activeRun = data.id;
     activeNode = "";
+    setTab(tabs[0]);
     await refresh(true);
-  } catch (error) { $("status").textContent = error.message; }
-  finally { button.disabled = false; }
+  } catch (error) {
+    byId("status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 };
 refresh(true);
-setInterval(refresh, 2500);
-</script></body></html>"""
-
+setInterval(() => refresh(), 2500);
+</script>
+</body>
+</html>"""

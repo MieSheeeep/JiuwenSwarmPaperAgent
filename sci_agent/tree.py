@@ -26,19 +26,15 @@ def diff(before, after, source, target):
 class SolutionNode:
     node_id: str
     parent_id: str | None
-    operator: str
-    generation: int
-    hypothesis: dict
-    diagnosis: dict
     code_path: str
-    code_sha256: str
-    code_diff: str
+    diagnosis: dict
+    code_sha256: str = ""
+    code_diff: str = ""
+    attempts: list = field(default_factory=list)
     status: str = "pending"
-    diag_metrics: dict = field(default_factory=dict)
-    select_metrics: dict = field(default_factory=dict)
-    test_metrics: dict = field(default_factory=dict)
-    error_slices: dict = field(default_factory=dict)
-    runtime_sec: float = 0.0
+    primary_metric: dict | None = None
+    result_path: str | None = None
+    figures: list = field(default_factory=list)
 
 
 class SolutionTree:
@@ -46,27 +42,52 @@ class SolutionTree:
         self.root = Path(root)
         self.nodes = []
         self.champion = None
+        self.comparison = None
 
-    def add(self, operator, generation, code, hypothesis, diagnosis, parent=None):
-        node_id = f"n{len(self.nodes) + 1:03}"
-        relative = f"scripts/{node_id}.py"
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(code.rstrip() + "\n", encoding="utf-8")
-        previous = self.code(parent) if parent else ""
-        node = SolutionNode(node_id, parent.node_id if parent else None, operator,
-                            generation, hypothesis, diagnosis, relative, file_hash(path),
-                            diff(previous, code, parent.code_path if parent else "/dev/null", relative))
+    def add(self, version, *, parent=None, diagnosis=None):
+        node = SolutionNode(version, parent.node_id if parent else None,
+                            f"scripts/exp_{version}.py", diagnosis or {})
         self.nodes.append(node)
         self.save()
         return node
 
-    def code(self, node):
+    def record_code(self, node, code):
         path = self.root / node.code_path
-        if file_hash(path) != node.code_sha256:
-            raise RuntimeError(f"Experiment code changed: {node.node_id}")
-        return path.read_text(encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(code, encoding="utf-8", newline="\n")
+        node.code_sha256 = file_hash(path)
+        parent = next((entry for entry in self.nodes if entry.node_id == node.parent_id), None)
+        if parent:
+            before = (self.root / parent.code_path).read_text(encoding="utf-8")
+            node.code_diff = diff(before, code, parent.code_path, node.code_path)
+        self.save()
+
+    def select(self):
+        v1, v2 = self.nodes
+        original, evolved = v1.primary_metric, v2.primary_metric
+        winner = v1
+        comparable = v2.status == "ok" and all(
+            original.get(key) == evolved.get(key) for key in ("name", "direction", "benchmark")
+        )
+        delta = None
+        if comparable:
+            delta = evolved["value"] - original["value"]
+            if (delta > 0 and original["direction"] == "max") or (
+                delta < 0 and original["direction"] == "min"
+            ):
+                winner = v2
+            reason = "Improved primary metric" if winner is v2 else "Parent tied or performed better"
+        else:
+            reason = ("Iteration failed validation" if v2.status != "ok"
+                      else "Primary metric or benchmark changed")
+        self.champion = winner.node_id
+        self.comparison = {"comparable": comparable, "v1": original, "v2": evolved,
+                           "delta_v2_minus_v1": delta, "reason": reason}
+        self.save()
+        return winner
 
     def save(self):
-        dump(self.root / "evolution_tree.json",
-             {"champion": self.champion, "nodes": [asdict(node) for node in self.nodes]})
+        dump(self.root / "evolution_tree.json", {
+            "champion": self.champion, "comparison": self.comparison,
+            "nodes": [asdict(node) for node in self.nodes],
+        })

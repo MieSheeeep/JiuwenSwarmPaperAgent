@@ -1,1 +1,1 @@
-"""Diagnose-and-Evolve Research Agent."""
+"""Open-topic research paper agent."""

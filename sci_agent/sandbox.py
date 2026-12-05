@@ -1,13 +1,20 @@
+import json
+import math
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from time import perf_counter
 
-import numpy as np
-
-from .dataset import slice_masks
 from .tree import dump
+
+
+_INHERITED = {
+    "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "SYSTEMDRIVE", "COMSPEC",
+    "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+}
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 @dataclass
@@ -16,57 +23,85 @@ class Result:
     stdout: str
     stderr: str
     runtime_sec: float
-    metrics: dict = field(default_factory=dict)
-    error_slices: dict = field(default_factory=dict)
+    results: dict | None = None
+    figures: list = field(default_factory=list)
 
 
-def execute(script, dataset, split, output, timeout, node_id=None):
-    """Run a candidate in a fresh working directory with feature-only evaluation input."""
+def _nonfinite(token):
+    raise ValueError(f"Invalid JSON number {token}")
+
+
+def _read_outputs(output):
+    path = output / "results.json"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("results.json is missing")
+    results = json.loads(path.read_text(encoding="utf-8"), parse_constant=_nonfinite)
+    if not isinstance(results, dict):
+        raise ValueError("results.json must contain an object")
+    for key in ("main_table", "ablation_table"):
+        rows = results.get(key)
+        if not isinstance(rows, list) or not rows or not all(
+            isinstance(row, dict) and row and all(
+                value is None or isinstance(value, (str, bool, int)) or
+                isinstance(value, float) and math.isfinite(value)
+                for value in row.values()
+            ) for row in rows
+        ):
+            raise ValueError(f"{key} must contain one or more rows of scalar values")
+    failure = results.get("failure_analysis")
+    if not isinstance(failure, (str, list, dict)) or not failure:
+        raise ValueError("failure_analysis must describe observed failures")
+    metric = results.get("primary_metric")
+    if not isinstance(metric, dict):
+        raise ValueError("primary_metric must contain name, direction, and value")
+    name, direction, value = (metric.get(key) for key in ("name", "direction", "value"))
+    if (not isinstance(name, str) or not name.strip() or direction not in ("max", "min") or
+            type(value) not in (int, float) or not math.isfinite(value)):
+        raise ValueError("primary_metric requires a name, min/max direction, and a finite value")
+    if "benchmark" in metric and (not isinstance(metric["benchmark"], str) or not metric["benchmark"]):
+        raise ValueError("primary_metric.benchmark must be a nonempty identifier")
+    json.dumps(results, allow_nan=False)
+    figures = output / "figures"
+    if figures.is_symlink():
+        raise ValueError("figures/ must be a local directory")
+    pngs = sorted(figures.glob("*.png"))
+    if not pngs:
+        raise ValueError("Expected at least one PNG in figures/")
+    for png in pngs:
+        if not re.fullmatch(r"[A-Za-z0-9][\w.-]*\.png", png.name, re.ASCII) or not png.is_file() or png.is_symlink():
+            raise ValueError(f"Invalid figure path: {png.name}")
+        with png.open("rb") as stream:
+            if stream.read(16) != _PNG_MAGIC + b"\x00\x00\x00\x0dIHDR":
+                raise ValueError(f"Invalid PNG image: {png.name}")
+    return results, pngs
+
+
+def _decode(value):
+    return (value or b"").decode("utf-8", "replace")
+
+
+def execute(script, output, timeout):
+    """Run one attempt in its own working directory and check its artifact contract."""
     output = output.resolve()
-    output.mkdir(parents=True, exist_ok=False)
-    data = dataset.evaluation(split, node_id)
-    np.savez_compressed(output / "evaluation.npz", x=data["x"])
-    env = {key: value for key, value in os.environ.items() if key.upper() in
-           {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "SYSTEMDRIVE",
-            "COMSPEC", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME",
-            "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}}
-    env.update(SCI_TRAIN=str((dataset.root / "train.npz").resolve()),
-               SCI_EVAL=str(output / "evaluation.npz"),
-               SCI_PREDICTIONS=str(output / "predictions.npy"),
+    output.mkdir(parents=True)
+    env = {key: value for key, value in os.environ.items() if key.upper() in _INHERITED}
+    env.update(MPLBACKEND="Agg", MPLCONFIGDIR=str(output / "mpl"),
                OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
     start = perf_counter()
     try:
         child = subprocess.run([sys.executable, "-E", "-P", str(script.resolve())],
                                cwd=output, env=env, capture_output=True, timeout=timeout)
-        result = Result(child.returncode, child.stdout.decode("utf-8", "replace"),
-                        child.stderr.decode("utf-8", "replace"), perf_counter() - start)
+        result = Result(child.returncode, _decode(child.stdout), _decode(child.stderr),
+                        perf_counter() - start)
     except subprocess.TimeoutExpired as exc:
-        result = Result(124, (exc.stdout or b"").decode("utf-8", "replace"),
-                        (exc.stderr or b"").decode("utf-8", "replace") +
+        result = Result(124, _decode(exc.stdout), _decode(exc.stderr) +
                         f"\nExperiment timed out after {timeout}s.", perf_counter() - start)
     if result.returncode == 0:
         try:
-            predictions = np.load(output / "predictions.npy", allow_pickle=False)
-            if predictions.shape != data["y"].shape or not np.isin(predictions, [0, 1]).all():
-                raise ValueError("Expected a one-dimensional array of binary predictions")
-        except (OSError, ValueError, AttributeError, EOFError) as exc:
+            result.results, result.figures = _read_outputs(output)
+        except (OSError, ValueError, OverflowError) as exc:
             result.returncode = 2
-            result.stderr += f"\nPrediction contract error: {exc}"
-        else:
-            errors = predictions != data["y"]
-            count = int(errors.sum())
-            result.metrics = {"accuracy": 1 - count / len(errors), "errors": count, "n": len(errors)}
-            dump(output / "metrics.json", result.metrics)
-            if split == "diag_dev":
-                cases = [{"row_id": int(data["row_id"][i]), "features": data["x"][i].tolist(),
-                          "label": int(data["y"][i]), "prediction": int(predictions[i])}
-                         for i in np.flatnonzero(errors)]
-                for name, mask in slice_masks(data["x"], data["y"]).items():
-                    size, wrong = int(mask.sum()), int(errors[mask].sum())
-                    result.error_slices[name] = {"n": size, "errors": wrong,
-                                                 "error_rate": wrong / size if size else None}
-                dump(output / "error_cases.json", cases)
-                dump(output / "error_slices.json", result.error_slices)
+            result.stderr += f"\nArtifact contract error: {exc}"
     (output / "stdout.txt").write_text(result.stdout, encoding="utf-8")
     (output / "stderr.txt").write_text(result.stderr, encoding="utf-8")
     dump(output / "execution.json", {"returncode": result.returncode, "runtime_sec": result.runtime_sec})

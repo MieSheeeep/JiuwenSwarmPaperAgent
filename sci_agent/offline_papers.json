@@ -1,0 +1,40 @@
+[
+  {
+    "arxiv_id": "2305.14788",
+    "title": "Adapting Language Models to Compress Contexts",
+    "authors": ["Alexis Chevalier", "Alexander Wettig", "Anirudh Ajith", "Danqi Chen"],
+    "year": 2023,
+    "abstract": "The authors adapt pretrained language models to encode long documents into summary vectors that act as soft prompts. They evaluate the vectors for language modeling, in-context demonstrations, and retrieval applications.",
+    "topics": ["context compression", "compress contexts", "long context", "llm agents", "language model agents", "prompt compression"]
+  },
+  {
+    "arxiv_id": "2310.05736",
+    "title": "LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models",
+    "authors": ["Huiqiang Jiang", "Qianhui Wu", "Chin-Yew Lin", "Yuqing Yang", "Lili Qiu"],
+    "year": 2023,
+    "abstract": "LLMLingua uses a compression budget, iterative token pruning, and instruction tuning for model alignment. The authors measure the effects of prompt shortening across four datasets drawn from several language-model use cases.",
+    "topics": ["context compression", "compress contexts", "long context", "llm agents", "language model agents", "prompt compression"]
+  },
+  {
+    "arxiv_id": "2310.06839",
+    "title": "LongLLMLingua: Accelerating and Enhancing LLMs in Long Context Scenarios via Prompt Compression",
+    "authors": ["Huiqiang Jiang", "Qianhui Wu", "Xufang Luo", "Dongsheng Li", "Chin-Yew Lin", "Yuqing Yang", "Lili Qiu"],
+    "year": 2023,
+    "abstract": "This paper studies compression for long prompts with attention to the position and density of important information. It reports evaluation on long-context workloads with measurements for accuracy, cost, and latency.",
+    "topics": ["context compression", "compress contexts", "long context", "llm agents", "language model agents", "prompt compression"]
+  },
+  {
+    "arxiv_id": "2003.12206",
+    "title": "Improving Reproducibility in Machine Learning Research (A Report from the NeurIPS 2019 Reproducibility Program)",
+    "authors": ["Joelle Pineau", "Philippe Vincent-Lamarre", "Koustuv Sinha", "Vincent Larivière", "Alina Beygelzimer", "Florence d'Alché-Buc", "Emily Fox", "Hugo Larochelle"],
+    "year": 2020,
+    "abstract": "The report describes the NeurIPS 2019 reproducibility program, including how the organizers used code submission rules, an independent reproduction challenge, and a submission checklist to encourage reproducible machine learning experiments."
+  },
+  {
+    "arxiv_id": "1811.12808",
+    "title": "Model Evaluation, Model Selection, and Algorithm Selection in Machine Learning",
+    "authors": ["Sebastian Raschka"],
+    "year": 2018,
+    "abstract": "This review compares evaluation and selection protocols for machine learning. It discusses holdout estimation, bootstrap uncertainty, cross-validation, and statistical testing, with particular attention to the constraints of small datasets."
+  }
+]

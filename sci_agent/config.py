@@ -1,26 +1,33 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
 class Config:
-    topic: str = "Diagnosing nonlinear decision boundaries under feature-scale imbalance"
-    dataset: str = "moons"
-    max_rounds: int = 3
-    mode: str = "demo"
-    timeout: int = 60
+    topic: str = ""
+    mode: str = "offline"
+    timeout: int = 90
     api_key: str = ""
     api_base_url: str = "https://api.openai.com/v1"
     model_name: str = ""
+    live_arxiv: bool = False
+    literature_file: Path | None = None
 
     def __post_init__(self):
-        if self.mode not in {"demo", "live"} or self.max_rounds < 1 or self.timeout < 1:
-            raise ValueError("Expected mode demo/live and positive rounds and timeout")
-        if self.mode == "demo" and self.max_rounds > 3:
-            raise ValueError("The scripted demo supports at most three generations")
+        if self.mode not in {"offline", "live"} or self.timeout < 1:
+            raise ValueError("Expected mode offline/live and a positive timeout")
+        if self.literature_file is not None and self.live_arxiv:
+            raise ValueError("Choose either --literature-file or --live-arxiv")
 
     @classmethod
     def from_env(cls, **kwargs):
-        return cls(api_key=os.getenv("API_KEY", ""),
-                   api_base_url=os.getenv("API_BASE_URL", "https://api.openai.com/v1"),
-                   model_name=os.getenv("MODEL_NAME", ""), **kwargs)
+        api_key = os.getenv("API_KEY")
+        deepseek_key = os.getenv("DEEPSEEK_API_KEY")
+        openai_key = os.getenv("OPENAI_API_KEY")
+        deepseek = not api_key and bool(deepseek_key)
+        default_url = "https://api.deepseek.com/v1" if deepseek else "https://api.openai.com/v1"
+        default_model = "deepseek-chat" if deepseek else ""
+        return cls(api_key=api_key or deepseek_key or openai_key or "",
+                   api_base_url=os.getenv("API_BASE_URL") or default_url,
+                   model_name=os.getenv("MODEL_NAME") or default_model, **kwargs)

@@ -1,11 +1,10 @@
 from pathlib import Path
 
-from .dataset import build_dataset
-from .diagnostician import Diagnostician
-from .explorer import Explorer
-from .llm import DemoScriptedLLM, OpenAICompatibleLLM
+from .experimenter import Experimenter
+from .llm import OfflineMockLLM, OpenAICompatibleLLM
+from .researcher import Researcher
 from .skills import Skills
-from .tree import SolutionTree, dump
+from .tree import dump
 from .writer import Writer
 
 
@@ -16,56 +15,42 @@ class ResearchOrchestrator:
         self.llm = llm
 
     def run(self, *, reserved=False):
+        config = self.config
+        topic = config.topic.strip()
+        if not topic:
+            raise ValueError("A nonempty research topic is required")
         if reserved:
-            if not self.output.is_dir() or any(
-                entry.name != "console.log" for entry in self.output.iterdir()
-            ):
+            if not self.output.is_dir() or any(entry.name != "console.log" for entry in self.output.iterdir()):
                 raise FileExistsError(self.output)
         else:
             self.output.mkdir(parents=True)
-        summary = {"status": "running", "topic": self.config.topic, "mode": self.config.mode}
+        summary = {"status": "running", "topic": topic, "mode": config.mode}
         summary_path = self.output / "run_summary.json"
-        dump(summary_path, summary)
+
+        def progress(stage):
+            summary["stage"] = stage
+            dump(summary_path, summary)
+
+        progress("research")
         try:
-            self._run(summary)
+            llm = self.llm
+            if llm is None:
+                llm = (OpenAICompatibleLLM(config, self.output) if config.mode == "live"
+                       else OfflineMockLLM(self.output))
+            skills = Skills(self.output)
+            papers, proposal = Researcher(llm, skills, self.output).run(
+                topic, live=config.mode == "live" or config.live_arxiv,
+                literature_file=config.literature_file,
+            )
+            summary["paper_count"] = len(papers)
+            progress("experiments")
+            results, figures, champion = Experimenter(llm, skills, self.output, config.timeout).run(proposal)
+            summary.update(champion=champion, primary_metric=results["primary_metric"])
+            progress("writing")
+            Writer(llm, skills, self.output).write(proposal, papers, results, figures)
         except Exception as exc:
             dump(summary_path, {**summary, "status": "failed", "error": str(exc)})
             raise
         summary["status"] = "complete"
-        dump(summary_path, summary)
+        progress("complete")
         return summary
-
-    def _run(self, summary):
-        config = self.config
-        llm = self.llm or (DemoScriptedLLM() if config.mode == "demo"
-                           else OpenAICompatibleLLM(config, self.output))
-        skills = Skills(self.output)
-        tree = SolutionTree(self.output)
-        dataset = build_dataset(self.output / "dataset", config.dataset)
-        explorer = Explorer(config, llm, skills, dataset, tree)
-        diagnostician = Diagnostician(llm, skills, tree)
-        baseline = explorer.draft()
-        if baseline is None:
-            raise RuntimeError("Draft failed after two debug attempts")
-        candidates = [baseline]
-        (self.output / "diagnosis").mkdir()
-        for _ in range(1, config.max_rounds):
-            parent = candidates[-1]
-            diagnosis, skill = diagnostician.diagnose(parent)
-            candidate = explorer.improve(parent, diagnosis, skill)
-            if candidate is None:
-                break
-            candidates.append(candidate)
-        for candidate in candidates:
-            explorer.evaluate(candidate, "select_dev")
-        champion = diagnostician.select(candidates)
-        finalists = [baseline] if champion is baseline else [baseline, champion]
-        dataset.unlock_test(node.node_id for node in finalists)
-        for node in finalists:
-            if explorer.evaluate(node, "test").returncode:
-                raise RuntimeError(f"Frozen test evaluation failed for {node.node_id}")
-        dataset.archive_splits()
-        Writer(config, llm, skills, tree).write(candidates, baseline, champion)
-        summary.update(champion=tree.champion, dataset=config.dataset,
-                       baseline_test=baseline.test_metrics, champion_test=champion.test_metrics,
-                       generations=len(candidates))
