@@ -157,6 +157,14 @@ def make_server(runs_dir, port=8765):
             return self.reply(404, {"error": "Not found"})
 
         def do_POST(self):
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                return self.reply(400, {"error": "Invalid Content-Length"})
+            if not 0 < size <= 16384:
+                return self.reply(400, {"error": "Expected a request body of at most 16384 bytes"})
+            # Finish reading bounded requests before closing the connection on rejection.
+            body = self.rfile.read(size)
             if urlsplit(self.path).path != "/api/runs":
                 return self.reply(404, {"error": "Not found"})
             if (not self.trusted_host() or
@@ -165,10 +173,7 @@ def make_server(runs_dir, port=8765):
             if self.headers.get_content_type() != "application/json":
                 return self.reply(415, {"error": "Expected JSON"})
             try:
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 16384:
-                    raise ValueError
-                request = json.loads(self.rfile.read(size))
+                request = json.loads(body)
                 mode, topic = request["mode"], request["topic"].strip()
                 live_arxiv = request.get("live_arxiv", False)
                 if (mode not in ("offline", "live") or not 0 < len(topic) <= 1000
