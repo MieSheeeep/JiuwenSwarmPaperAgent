@@ -1,44 +1,32 @@
-# Sci Agent 架构
+# The AI Scientist-v2 渐进式树搜索轻量复现
 
-~~~text
-一句话主题
-   → Researcher → 文献记录、综述矩阵、研究提案
-   → Experimenter → v1、失败诊断、v2、获选结果和图
-   → Writer & Reviewer → 分章草稿、独立冷审、修订终稿
-~~~
+项目沿用论文的初步可行性、超参调优、研究方案执行和消融四个实验阶段。运行入口将四个实验子阶段放在“构思 → 实验 → 写作 → 评审”的流水线中。Sakana AI 的官方实现支持并行树分支和更丰富的实验管理，本项目采用串行执行、显式 Draft / Debug / Improve 调度与统一产物契约。[原论文 §3.2](https://arxiv.org/abs/2504.08066) · [官方代码](https://github.com/SakanaAI/AI-Scientist-v2)
 
-`orchestrator.py` 负责模块衔接和状态落盘。CLI 与仅绑定到回环地址的标准库 HTTP 控制台共用同一入口。控制台通过读取 run 目录展示产物，运行中的失败会出现在 `run_summary.json`。
+## Stage 1 Ideation
 
-## 1. Researcher
+`IdeationAgent` 先请求两到三组 arXiv 查询词，导出首轮论文和 BibTeX，再生成三个可检验的候选。每个候选有一次面向相似机制的补充检索，按 arXiv ID 合并元数据。反思引用真实检索键，以 Interestingness、Feasibility、Novelty 三项整数评分求和排序，同分优先 Novelty。文件模式复用提供的文献，离线默认使用随附书目。检索过程、查询表达式和命中记录写入 `literature/search.json`。
 
-`literature.py` 将 2–3 组检索概念编译成 arXiv 查询，同组概念取交集，组间取并集。Atom 结果按相关性排序，同一 arXiv ID 的多个版本合并，默认保留前 10 篇，数量不足时按实际结果记录。标题、作者、年份、摘要及 URL 来自响应。引用键在规范化后固定，并用于导出的 `references.bib`。
+## Stage 2 Progressive BFTS
 
-`researcher.py` 加载 `literature_and_ideation.md`，用每篇实际摘要制作方法与局限矩阵，归纳空白，比较 2–3 个候选方法，再写出含研究问题、假设、方法、基线、消融和指标的 `proposal.json`。检索来源会记录为 `arxiv`、`file` 或 `offline_fixture`。
+| 子阶段 | 种子 | 目标 |
+| --- | --- | --- |
+| 2.1 `initial_impl` | 无父节点 | 建立可运行的初始基线 |
+| 2.2 `baseline_tuning` | 初始实现胜出节点 | 比较同协议下的基线配置 |
+| 2.3 `creative_research` | 基线调优胜出节点 | 实现并演化候选方案的核心机制 |
+| 2.4 `ablation_and_plotting` | 创新研究胜出节点 | 冻结胜出方案后执行组件消融 |
 
-## 2. Experimenter
+`BestFirstTreeSearch` 先补齐初始 Draft 分支，再修复深度未达上限的 buggy 叶节点，随后从当前子阶段所有成功节点选最优者执行 Improve。并列按节点创建顺序选择。若无可修复分支或成功节点，剩余预算用于新 Draft。每次 Debug 生成独立子节点，保留失败脚本及标准错误。Improve 请求可返回 `stop_stage`。阶段预算由 `StageBudget(max_steps, num_drafts, max_debug_depth)` 定义，可通过 `ExperimentManager(..., budgets={...})` 覆盖。
 
-`experimenter.py` 加载 `experiment_coding.md`，请求模型返回完整 Python 代码。每一次执行在新目录使用当前 Python 的 `-E -P` 参数运行，保留 `APPDATA`、`USERPROFILE` 和 `HOME` 等用户环境变量以兼容用户级安装。模型凭据没有进入子进程环境。目录与环境隔离适用于进程执行管理。任何文件或网络访问限制由操作系统权限决定。
+执行器验证主指标名称、方向、协议和有限数值。各节点有独立工作目录、代码 SHA-256、父节点 Diff 和标准输出及错误日志。消融阶段要求两张有效 PNG 及消融表，控制器额外绘制全树 PNG。每阶段晋级胜出节点，`bfts_tree.json` 记录全部谱系、各阶段胜出节点和最终祖先路径。
 
-脚本须生成以下产物。
+## Stage 3 Writeup
 
-| 产物 | 契约 |
-| --- | --- |
-| `results.json` | `main_table` 和 `ablation_table` 是标量对象行数组。另有 `failure_analysis` 和 `primary_metric`。 |
-| `primary_metric` | 含 `name`、`direction`（`max` 或 `min`）、有限数值 `value`。提示词要求提供两代共用的协议标识 `benchmark`。 |
-| `figures/*.png` | 至少一张有效 PNG，文件名使用 ASCII 字母、数字、点、连字符或下划线。 |
+`WriteupAgent` 使用获选 Idea、真实书目、搜索晋级路径、结果表和图表生成七章匿名稿件。渲染器在 Markdown 与 LaTeX 中复用相同段落，按实际结果生成表格、图引用和 BibTeX。LaTeX 采用可独立编译的双栏模板，保留数学表达式和校验过的引用键。启用 PDF 时在最终修订后运行 pdflatex → BibTeX → 两次 pdflatex，失败日志用于最多两次格式修复。
 
-超时、进程报错或产物校验失败会触发 Debug，最多两次。每次运行会保存源码快照、标准输出、标准错误和退出码。v1 完成后，`failure_diagnosis.md` 指导模型依据实测失败描述提出具体改进，v2 复用实验条件与比较协议。
+## Stage 4 ICLR Review
 
-`tree.py` 保存父子关系、源码哈希、统一 Diff、诊断内容和每轮指标。主指标名称、方向和协议标识须一致，v2 严格改善主指标才获选。v2 运行失败、指标不可比或表现持平时保留 v1。获选的 `results.json` 和图被复制到 run 根目录供写作。
+`ReviewerAgent` 为初审和复审分别发起新请求，输入为当轮稿件、文献、实测结果和图表清单。评分包括 Originality、Quality、Clarity、Significance（1–4），Overall（1–10）和 Confidence（1–5）。每条 Weakness 标明章节、问题和修订建议。写作代理只修订涉及的章节，记录前后 SHA-256、稿件 Diff 和分章 Diff，随后发起独立复审。
 
-## 3. Writer & Reviewer
+## 运行与审计
 
-`writer.py` 加载 `academic_writing.md` 并逐章调用模型，使用供应文献的引用键和获选实验结果作依据。渲染器从结果行和图文件生成表图，和正文一起输出 Markdown 及双栏 LaTeX。
-
-`cold_review.md` 定义审稿维度与定向意见格式。一次独立的模型请求只携带草稿全文、论文记录及获选结果。Writer 按意见修订指定章节，并保存初稿、修订前后 SHA-256、完整 Diff 和分章节 Diff。
-
-## 离线演练与验证
-
-`OfflineMockLLM` 接受与真实模型后端相同的输入和输出契约。离线实验以可复现的合成证据选择模拟提供实际数据、对照、消融及两张图，检索语料与实验的来源均在产物中说明。真实模型运行可以提出主题特定的实验，能支持的结论取决于数据、基线和实验协议。
-
-测试覆盖 Atom 请求及解析、去重、BibTeX、文件注入、任意主题 CLI、实验契约校验、自动 Debug、v1 → v2、比较规则、图表、论文引用、冷审上下文和 HTTP 入口。
+CLI 和回环地址 Web 控制台共用编排器。`OpenAICompatibleLLM` 每次调用构造新消息并记录模型、状态及服务端用量。`OfflineMockLLM` 用同一接口驱动真实 Python 实验，采用成对合成排序案例和可观测质量分层。这个基准用于重演工作流，复用案例进行选择和评估，因此分数属于探索性结果。节点执行环境剥离模型凭据，文件与网络访问边界由操作系统权限提供。

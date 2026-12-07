@@ -1,11 +1,13 @@
+import json
 from pathlib import Path
 
-from .experimenter import Experimenter
+from .bfts import ExperimentManager
 from .llm import OfflineMockLLM, OpenAICompatibleLLM
-from .researcher import Researcher
+from .ideation import IdeationAgent
+from .reviewer import ReviewerAgent
 from .skills import Skills
 from .tree import dump
-from .writer import Writer
+from .writeup import WriteupAgent
 
 
 class ResearchOrchestrator:
@@ -31,23 +33,31 @@ class ResearchOrchestrator:
             summary["stage"] = stage
             dump(summary_path, summary)
 
-        progress("research")
+        progress("ideation")
         try:
             llm = self.llm
             if llm is None:
                 llm = (OpenAICompatibleLLM(config, self.output) if config.mode == "live"
                        else OfflineMockLLM(self.output))
             skills = Skills(self.output)
-            papers, proposal = Researcher(llm, skills, self.output).run(
+            papers, idea = IdeationAgent(llm, skills, self.output).run(
                 topic, live=config.mode == "live" or config.live_arxiv,
                 literature_file=config.literature_file,
             )
             summary["paper_count"] = len(papers)
             progress("experiments")
-            results, figures, champion = Experimenter(llm, skills, self.output, config.timeout).run(proposal)
+            results, figures, champion = ExperimentManager(llm, skills, self.output, config.timeout).run(idea)
             summary.update(champion=champion, primary_metric=results["primary_metric"])
             progress("writing")
-            Writer(llm, skills, self.output).write(proposal, papers, results, figures)
+            tree = json.loads((self.output / "bfts_tree.json").read_text(encoding="utf-8"))
+            writer = WriteupAgent(llm, skills, self.output)
+            manuscript = writer.write(idea, papers, tree, results, figures)
+            progress("review")
+            reviewer = ReviewerAgent(llm, skills, self.output)
+            review = reviewer.review(manuscript, papers, results, figures, round_number=1)
+            revised = writer.refine(manuscript, review["Weaknesses"])
+            reviewer.review(revised, papers, results, figures, round_number=2)
+            summary["pdf_status"] = writer.compile(config.compile_pdf, config.timeout)
         except Exception as exc:
             dump(summary_path, {**summary, "status": "failed", "error": str(exc)})
             raise

@@ -5,7 +5,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from sci_agent import literature
-from sci_agent.researcher import Researcher
+from sci_agent.ideation import IdeationAgent
+from sci_agent.llm import OfflineMockLLM
 from sci_agent.skills import Skills
 
 
@@ -92,24 +93,7 @@ def test_injected_metadata_preserves_citation_keys_and_records_provenance(tmp_pa
 
     monkeypatch.setattr(literature, "urlopen", unexpected_http)
 
-    class Model:
-        def complete(self, stage, skill, payload):
-            assert stage == "research" and payload["source"] == "file"
-            assert payload["papers"][0]["cite_key"] == "fixture_estimation"
-            return {
-                "review_matrix": [{"cite_key": "fixture_estimation", "method": "Estimation", "limitation": "Scope"}],
-                "research_gaps": ["Uncertain effect under correlated noise."],
-                "candidate_ideas": [
-                    {"title": "A", "method": "Weight samples", "tradeoff": "Tuning"},
-                    {"title": "B", "method": "Use block samples", "tradeoff": "Variance"},
-                ],
-                "proposal": {"title": "Estimation under correlated noise", "research_question": "Does A help?",
-                             "hypothesis": "A lowers error", "proposed_method": "Weight samples",
-                             "baselines": ["Uniform weights"], "ablation_plan": ["Omit adaptation"],
-                             "metrics": ["Mean squared error, lower is better"]},
-            }
-
-    papers, proposal = Researcher(Model(), Skills(tmp_path), tmp_path).run(
+    papers, proposal = IdeationAgent(OfflineMockLLM(), Skills(tmp_path), tmp_path).run(
         "Numerical estimation under correlated noise", literature_file=fixture,
     )
     assert papers[0]["url"] == "https://arxiv.org/abs/2401.00001"

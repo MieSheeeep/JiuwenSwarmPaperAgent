@@ -25,9 +25,12 @@ def diff(before, after, source, target):
 @dataclass
 class SolutionNode:
     node_id: str
+    stage: str
+    action: str
     parent_id: str | None
     code_path: str
-    diagnosis: dict
+    rationale: str
+    debug_depth: int = 0
     code_sha256: str = ""
     code_diff: str = ""
     attempts: list = field(default_factory=list)
@@ -41,13 +44,17 @@ class SolutionTree:
     def __init__(self, root):
         self.root = Path(root)
         self.nodes = []
-        self.champion = None
-        self.comparison = None
+        self.index = {}
+        self.stages = []
+        self.stage_winners = {}
 
-    def add(self, version, *, parent=None, diagnosis=None):
-        node = SolutionNode(version, parent.node_id if parent else None,
-                            f"scripts/exp_{version}.py", diagnosis or {})
+    def add(self, stage, action, parent=None, rationale=""):
+        key = f"n{len(self.nodes) + 1:03}"
+        node = SolutionNode(key, stage, action, parent.node_id if parent else None,
+                            f"scripts/exp_{key}.py", rationale,
+                            parent.debug_depth + 1 if action == "debug" else 0)
         self.nodes.append(node)
+        self.index[key] = node
         self.save()
         return node
 
@@ -56,38 +63,25 @@ class SolutionTree:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(code, encoding="utf-8", newline="\n")
         node.code_sha256 = file_hash(path)
-        parent = next((entry for entry in self.nodes if entry.node_id == node.parent_id), None)
-        if parent:
+        if node.parent_id:
+            parent = self.index[node.parent_id]
             before = (self.root / parent.code_path).read_text(encoding="utf-8")
             node.code_diff = diff(before, code, parent.code_path, node.code_path)
         self.save()
 
-    def select(self):
-        v1, v2 = self.nodes
-        original, evolved = v1.primary_metric, v2.primary_metric
-        winner = v1
-        comparable = v2.status == "ok" and all(
-            original.get(key) == evolved.get(key) for key in ("name", "direction", "benchmark")
-        )
-        delta = None
-        if comparable:
-            delta = evolved["value"] - original["value"]
-            if (delta > 0 and original["direction"] == "max") or (
-                delta < 0 and original["direction"] == "min"
-            ):
-                winner = v2
-            reason = "Improved primary metric" if winner is v2 else "Parent tied or performed better"
-        else:
-            reason = ("Iteration failed validation" if v2.status != "ok"
-                      else "Primary metric or benchmark changed")
-        self.champion = winner.node_id
-        self.comparison = {"comparable": comparable, "v1": original, "v2": evolved,
-                           "delta_v2_minus_v1": delta, "reason": reason}
-        self.save()
-        return winner
+    @staticmethod
+    def describe(node):
+        return {key: getattr(node, key) for key in ("node_id", "parent_id", "stage", "action",
+                                                    "status", "primary_metric", "rationale")}
 
     def save(self):
-        dump(self.root / "evolution_tree.json", {
-            "champion": self.champion, "comparison": self.comparison,
-            "nodes": [asdict(node) for node in self.nodes],
+        path = []
+        champion = next(reversed(self.stage_winners.values()), None)
+        key = champion
+        while key:
+            path.append(key)
+            key = self.index[key].parent_id
+        dump(self.root / "bfts_tree.json", {
+            "champion": champion, "stages": self.stages, "stage_winners": self.stage_winners,
+            "best_path": path[::-1], "nodes": [asdict(node) for node in self.nodes],
         })

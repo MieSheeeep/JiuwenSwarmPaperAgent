@@ -1,7 +1,10 @@
 import hashlib
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+from .literature import to_bibtex
 from .tree import diff, dump
 
 
@@ -14,7 +17,6 @@ SECTIONS = (
     "Discussion & Limitations",
     "Conclusion",
 )
-SCORE_DIMENSIONS = ("Novelty", "Soundness", "Experimental Rigor", "Clarity")
 CITATION = re.compile(r"\\cite\{([^{}\n]+)\}|\[@([^\]\n]+)\]")
 CITE_KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]*")
 FIGURE_PATH = re.compile(r"figures/[a-zA-Z0-9][a-zA-Z0-9._-]*\.png")
@@ -25,76 +27,121 @@ TEX_ESCAPES = {
 }
 
 
-class Writer:
+class WriteupAgent:
     def __init__(self, llm, skills, root):
         self.llm = llm
         self.skills = skills
         self.root = Path(root)
 
-    def write(self, proposal, papers, results, figures):
-        title = " ".join(proposal["title"].split())
+    def write(self, idea, papers, tree, results, figures):
+        self.title = " ".join(idea["title"].split())
         for figure in figures:
-            path = self.root / figure
-            if not FIGURE_PATH.fullmatch(figure) or not path.is_file():
+            if not FIGURE_PATH.fullmatch(figure) or not (self.root / figure).is_file():
                 raise ValueError(f"Invalid experiment figure: {figure}")
-        context = {"proposal": proposal, "papers": papers, "results": results, "figures": figures}
-        citation_keys = {paper["cite_key"] for paper in papers}
-        if any(not CITE_KEY.fullmatch(key) for key in citation_keys):
+        self.context = {"idea": idea, "papers": papers, "results": results, "figures": figures,
+                        "best_path": tree["best_path"], "stage_winners": tree["stage_winners"]}
+        self.citation_keys = {paper["cite_key"] for paper in papers}
+        if any(not CITE_KEY.fullmatch(key) for key in self.citation_keys):
             raise ValueError("Literature contains an invalid BibTeX key")
-        writing_skill = self.skills.load("write_section", "academic_writing")
-        sections = {}
+        skill = self.skills.load("write_section", "iclr_writeup")
+        self.sections = {}
         for name in SECTIONS:
-            payload = {**context, "section": name, "previous_sections": sections.copy()}
-            sections[name] = self._section_text("write_section", writing_skill, payload, citation_keys)
+            self.sections[name] = self._section("write_section", skill, name,
+                                               previous_sections=self.sections.copy())
+        (self.root / "references.bib").write_text(to_bibtex(papers), encoding="utf-8")
+        return self._export()
 
-        initial_sections = sections.copy()
-        before = _markdown(title, initial_sections, papers, results, figures)
-        review_dir = self.root / "review"
-        review_dir.mkdir(parents=True, exist_ok=True)
-        (review_dir / "draft.md").write_text(before, encoding="utf-8", newline="\n")
-        (review_dir / "draft.tex").write_text(
-            _latex(title, initial_sections, results, figures, bibliography="../references",
-                   figure_prefix="../"),
-            encoding="utf-8", newline="\n")
-
-        review_skill = self.skills.load("cold_review", "cold_review")
-        review = _validate_review(self.llm.complete(
-            "cold_review", review_skill, {"paper": before, "papers": papers, "results": results}))
-        dump(review_dir / "cold_review.json", review)
-
-        if review["findings"]:
-            revision_skill = self.skills.load("revise_section", "academic_writing")
-            for name in SECTIONS:
-                findings = [finding for finding in review["findings"] if finding["section"] == name]
-                if findings:
-                    payload = {**context, "section": name, "text": sections[name], "findings": findings}
-                    sections[name] = self._section_text("revise_section", revision_skill,
-                                                        payload, citation_keys)
-
-        after = _markdown(title, sections, papers, results, figures)
-        (self.root / "paper.md").write_text(after, encoding="utf-8", newline="\n")
-        (self.root / "paper.tex").write_text(
-            _latex(title, sections, results, figures), encoding="utf-8", newline="\n")
-        changed = [name for name in SECTIONS if sections[name] != initial_sections[name]]
-        dump(review_dir / "revision_diff.json", {
-            "before_sha256": hashlib.sha256(before.encode("utf-8")).hexdigest(),
-            "after_sha256": hashlib.sha256(after.encode("utf-8")).hexdigest(),
-            "changed_sections": changed,
-            "diff": diff(before, after, "review/draft.md", "paper.md"),
-            "section_diffs": {
-                name: diff(initial_sections[name], sections[name], "draft", "revision")
-                for name in changed
-            },
-        })
-
-    def _section_text(self, stage, skill, payload, citation_keys):
-        response = self.llm.complete(stage, skill, payload)
+    def _section(self, stage, skill, name, **context):
+        payload = {**self.context, **context, "section": name}
+        answer = self.llm.complete(stage, skill, payload)
         try:
-            return _validate_prose(response, payload["section"], citation_keys)
+            return _validate_prose(answer, name, self.citation_keys)
         except ValueError as exc:
-            correction = f"\nCorrect this issue in your response: {exc}"
-        return _validate_prose(self.llm.complete(stage, skill + correction, payload),
-                               payload["section"], citation_keys)
+            answer = self.llm.complete(stage, skill + f"\nCorrect the section: {exc}", payload)
+            return _validate_prose(answer, name, self.citation_keys)
+
+    def _export(self):
+        papers, results, figures = (self.context[key] for key in ("papers", "results", "figures"))
+        manuscript = _markdown(self.title, self.sections, papers, results, figures)
+        (self.root / "paper.md").write_text(manuscript, encoding="utf-8", newline="\n")
+        (self.root / "paper.tex").write_text(_latex(self.title, self.sections, results, figures),
+                                             encoding="utf-8", newline="\n")
+        return manuscript
+
+    def refine(self, manuscript, weaknesses):
+        before = self.sections.copy()
+        skill = self.skills.load("revise_section", "iclr_writeup")
+        for name in SECTIONS:
+            findings = [item for item in weaknesses if item["section"] == name]
+            if findings:
+                self.sections[name] = self._section("revise_section", skill, name,
+                                                    text=before[name], findings=findings)
+        revised = self._export()
+        changed = [name for name in SECTIONS if before[name] != self.sections[name]]
+        (self.root / "review/draft.md").write_text(manuscript, encoding="utf-8", newline="\n")
+        dump(self.root / "review/revision_diff.json", {
+            "before_sha256": hashlib.sha256(manuscript.encode("utf-8")).hexdigest(),
+            "after_sha256": hashlib.sha256(revised.encode("utf-8")).hexdigest(),
+            "changed_sections": changed, "diff": diff(manuscript, revised, "review/draft.md", "paper.md"),
+            "section_diffs": {name: diff(before[name], self.sections[name], "draft", "revision")
+                              for name in changed},
+        })
+        return revised
+
+    def compile(self, enabled, timeout):
+        status = {"status": "disabled", "repairs": 0}
+        if enabled:
+            engine, bibtex = shutil.which("pdflatex"), shutil.which("bibtex")
+            if engine and bibtex:
+                status = self._compile(engine, bibtex, timeout)
+            else:
+                status.update(status="tool_unavailable", missing=[name for name, path in
+                              (("pdflatex", engine), ("bibtex", bibtex)) if not path])
+        dump(self.root / "pdf_status.json", status)
+        return status
+
+    def _compile(self, engine, bibtex, timeout):
+        source = self.root / "paper.tex"
+        pdf = self.root / "paper.pdf"
+        original = source.read_text(encoding="utf-8")
+        log_path = self.root / "latex_compile.log"
+        status = {"status": "failed", "repairs": 0, "log": log_path.name}
+        command = [engine, "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", source.name]
+        with log_path.open("w", encoding="utf-8") as log:
+            for attempt in range(3):
+                pdf.unlink(missing_ok=True)
+                log.write(f"Attempt {attempt + 1}\n")
+                for args in (command, [bibtex, "paper"], command, command):
+                    try:
+                        proc = subprocess.run(args, cwd=self.root, capture_output=True, timeout=timeout)
+                    except (OSError, subprocess.TimeoutExpired) as exc:
+                        errors = str(exc)
+                        log.write(errors + "\n")
+                        break
+                    errors = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
+                    log.write(errors)
+                    if proc.returncode:
+                        break
+                else:
+                    if pdf.is_file():
+                        return {**status, "status": "compiled"}
+                if attempt < 2:
+                    skill = self.skills.load("repair_latex", "iclr_writeup")
+                    status["repairs"] += 1
+                    try:
+                        answer = self.llm.complete("repair_latex", skill, {
+                            "latex": source.read_text(encoding="utf-8"), "errors": errors[-12000:],
+                        })
+                    except (ValueError, RuntimeError, OSError) as exc:
+                        log.write(f"Repair request failed: {exc}\n")
+                        break
+                    repair = answer.get("latex")
+                    if isinstance(repair, str) and repair.strip():
+                        source.write_text(repair, encoding="utf-8")
+        pdf.unlink(missing_ok=True)
+        source.write_text(original, encoding="utf-8")
+        return status
+
 
 
 def _validate_prose(response, section, citation_keys):
@@ -118,25 +165,6 @@ def _validate_prose(response, section, citation_keys):
     if section == "Related Work" and citation_keys and not CITATION.search(normalized):
         raise ValueError("Related Work requires at least one supplied citation")
     return normalized
-
-
-def _validate_review(review):
-    if not isinstance(review, dict) or not isinstance(review.get("scores"), dict):
-        raise ValueError("Cold review requires four scores")
-    scores = review["scores"]
-    for dimension in SCORE_DIMENSIONS:
-        value = scores.get(dimension)
-        if type(value) not in (int, float) or not 1 <= value <= 10:
-            raise ValueError(f"Cold review requires a 1–10 score for {dimension}")
-    findings = review.get("findings")
-    if not isinstance(findings, list):
-        raise ValueError("Cold review findings must be a list")
-    for finding in findings:
-        if (not isinstance(finding, dict) or finding.get("section") not in SECTIONS
-                or any(not isinstance(finding.get(key), str) or not finding[key].strip()
-                       for key in ("issue", "recommendation"))):
-            raise ValueError("Each cold review finding requires a section, issue and recommendation")
-    return review
 
 
 def _experiment_tables(results):
@@ -207,8 +235,10 @@ def _tex(text):
 def _latex_prose(text):
     fragments = []
     end = 0
-    for match in CITATION.finditer(text):
-        fragments.extend([_tex(text[end:match.start()]), match[0]])
+    markup = re.compile(CITATION.pattern + r"|\$\$[^$]+\$\$|\$[^$\n]+\$")
+    for match in markup.finditer(text):
+        markup_text = r"\[" + match[0][2:-2] + r"\]" if match[0].startswith("$$") else match[0]
+        fragments.extend([_tex(text[end:match.start()]), markup_text])
         end = match.end()
     fragments.append(_tex(text[end:]))
     return "".join(fragments)
@@ -232,7 +262,7 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
     document_text = title + "\n".join(sections.values()) + str(results)
     if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", document_text):
         lines.append(r"\usepackage[UTF8,scheme=plain]{ctex}")
-    lines.extend([r"\usepackage{graphicx,tabularx,booktabs}",
+    lines.extend([r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs}",
                   r"\usepackage[numbers,sort&compress]{natbib}", r"\usepackage[hidelinks]{hyperref}",
                   rf"\title{{{_tex(title)}}}", r"\author{Anonymous authors}",
                   r"\begin{document}", r"\maketitle"])

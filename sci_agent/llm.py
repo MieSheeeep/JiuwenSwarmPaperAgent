@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -68,69 +69,87 @@ def _queries(topic):
     return {"queries": groups[:3]}
 
 
-def _proposal(payload):
-    topic, papers = payload["topic"], payload["papers"]
-    matrix = [{
-        "cite_key": paper["cite_key"],
-        "method": re.split(r"(?<=[.!?])\s+", paper["abstract"], maxsplit=1)[0],
-        "limitation": "The supplied abstract alone does not establish transfer to the proposed proxy protocol.",
-    } for paper in papers]
+def _candidates(payload):
+    topic = payload["topic"]
+    benchmark = hashlib.sha256(topic.encode("utf-8")).hexdigest()[:12]
+    methods = (
+        ("Quality-aware evidence fusion", "Blend primary and auxiliary scores with a quality-dependent weight."),
+        ("Dispersion-calibrated budget allocation", "Allocate a shared budget using across-item dispersion."),
+        ("Rank agreement filtering", "Suppress conflicting auxiliary ranks with a consensus threshold."),
+    )
+    return {"candidates": [{
+        "title": f"{topic}: {title}",
+        "problem": f"For {topic}, how does {title.lower()} affect recovery under a fixed selection budget?",
+        "hypothesis": f"{title} increases mean top-k recall relative to fixed fusion.",
+        "method_design": method,
+        "baselines": ["Uniform selection", "Primary-signal ranking", "Protocol-tuned fixed fusion"],
+        "ablation_plan": ["Remove the auxiliary signal", "Replace adaptation with the tuned fixed weight"],
+        "evaluation_metric": {"name": "mean top-k recall", "direction": "max",
+                              "benchmark": f"paired-ranking-{benchmark}"},
+    } for title, method in methods]}
+
+
+def _reflection(payload):
+    candidate = payload["candidate"]
+    papers = payload["papers"][:2]
+    preferred = "Quality-aware evidence fusion" in candidate["title"]
+    evidence = " ".join(
+        f"{paper['cite_key']} describes {paper['title']}: "
+        + re.split(r"(?<=[.!?])\s+", paper["abstract"], maxsplit=1)[0]
+        for paper in papers
+    )
     return {
-        "review_matrix": matrix,
-        "research_gaps": [
-            f"For {topic}, the supplied records do not resolve how reliable versus noisy "
-            "auxiliary evidence affects selection under a matched budget in a controlled proxy.",
-            "Performance should be checked by reliability stratum to expose failures hidden by pooled means.",
-        ],
-        "candidate_ideas": [
-            {"title": "Quality-aware evidence fusion", "method": "Condition fusion on an observable quality tag.",
-             "tradeoff": "Evaluates a precise intervention but assumes the quality tag is available."},
-            {"title": "Calibrated budget allocation", "method": "Allocate budget using dispersion estimates.",
-             "tradeoff": "Makes resource use explicit but changes budget allocation and calibration together."},
-        ],
-        "selection_rationale": "Quality-conditioned fusion permits a matched-budget test and a clean gating ablation.",
-        "proposal": {
-            "title": f"{topic}: An Exploratory Proxy Benchmark",
-            "research_question": f"For {topic}, can quality-aware fusion improve fixed-budget evidence selection "
-                                 "under a controlled change in auxiliary-signal quality?",
-            "hypothesis": "Quality-conditioned fusion increases mean top-k recall relative to fixed fusion.",
-            "proposed_method": "Blend a primary signal and an auxiliary signal. Compare fixed weighting "
-                               "with an observable-quality gate after diagnosing failures.",
-            "baselines": ["Uniform selection", "Primary-signal-only ranking"],
-            "ablation_plan": ["Remove the auxiliary signal", "Replace gating with fixed weighting"],
-            "metrics": {"primary": {"name": "mean top-k recall", "direction": "max"},
-                        "secondary": ["clean-stratum recall", "noisy-stratum recall", "standard error"]},
-            "evidence_scope": "Offline rehearsal with deterministic synthetic ranking instances seeded by the topic.",
-            "literature_source": payload["source"],
-        },
+        "scores": {"Interestingness": 8, "Feasibility": 9 if preferred else 6,
+                   "Novelty": 6 if preferred else 5},
+        "cite_keys": [paper["cite_key"] for paper in papers],
+        "novelty_reflection": f"{evidence} The candidate tests {candidate['method_design'].rstrip('.').lower()} "
+                              "with controlled noise and matched budgets. Evidence is limited to "
+                              "the supplied abstracts and the candidate's distinguishing test.",
     }
 
 
-def _experiment_code(topic, version):
+def _experiment(payload):
+    stage, step, action = (payload[key] for key in ("stage", "step", "action"))
+    topic = payload["idea"]["topic"]
+    parent = payload.get("results", {}).get("protocol", {})
+    fixed = parent.get("baseline_weight", 0.5)
+    if stage == "initial_impl" and action == "draft":
+        return {"code": "raise RuntimeError('Missing auxiliary scale configuration')"}
+    if stage == "baseline_tuning":
+        if action == "improve":
+            fixed = round((fixed + (0.35 if fixed < 0.27 else 0.20)) / 2, 4)
+        else:
+            fixed = (0.20, 0.35)[step % 2]
+    if stage in {"initial_impl", "baseline_tuning"}:
+        weights = (fixed, fixed)
+    elif stage == "creative_research":
+        if action == "improve":
+            clean = parent["proposed_auxiliary_weight_clean"]
+            noisy = parent["proposed_auxiliary_weight_noisy"]
+            weights = (round(min(1.0, clean + 0.05), 4), round(max(0.01, noisy - 0.01), 4))
+        else:
+            weights = ((0.65, 0.15), (0.8, 0.06))[step % 2]
+    else:
+        if action == "improve":
+            return {"action": "stop_stage"}
+        weights = (parent["proposed_auxiliary_weight_clean"], parent["proposed_auxiliary_weight_noisy"])
     source = _EXPERIMENT_SOURCE.read_text(encoding="utf-8")
-    return {"code": source.replace("VERSION = 1", f"VERSION = {version}", 1)
-            .replace('TOPIC = ""', f"TOPIC = {topic!r}", 1)}
-
-
-def _diagnosis(payload):
-    failure = payload["results"]["failure_analysis"]
-    return {
-        "cause": f"Fixed weighting produced recall of {failure['noisy_recall']:.3f} in the noisy "
-                 f"stratum and {failure['clean_recall']:.3f} in the clean stratum. The generator "
-                 "makes the auxiliary signal less reliable in the noisy stratum.",
-        "improvement": "Decrease the auxiliary weight to 0.10 in the noisy stratum and raise it to 0.75 "
-                       "in the clean stratum. Leave all trial instances and budgets fixed.",
-        "prediction": "Mean top-k recall should improve and the noisy-stratum gap should narrow.",
-        "confound": "The reliability flag is available by construction and could be hard to estimate in deployment.",
-    }
+    for original, replacement in (
+        ('TOPIC = ""', f"TOPIC = {topic!r}"),
+        ("STAGE = 'initial_impl'", f"STAGE = {stage!r}"),
+        ("WEIGHTS = (0.50, 0.50)", f"WEIGHTS = {weights!r}"),
+        ("BASELINE_WEIGHT = 0.50", f"BASELINE_WEIGHT = {fixed!r}"),
+    ):
+        source = source.replace(original, replacement, 1)
+    return {"code": source, "rationale": f"{action.capitalize()} with clean/noisy weights {weights}."}
 
 
 def _write_section(payload):
-    proposal, results = payload["proposal"], payload["results"]
+    proposal, results = payload["idea"], payload["results"]
     topic, section = proposal["topic"], payload["section"]
     protocol = results["protocol"]
     score = results["primary_metric"]["value"]
-    uniform, signal, proposed = results["main_table"]
+    uniform, signal, tuned, proposed = results["main_table"]
     no_gate = results["ablation_table"][-1]["Recall"]
     failure = results["failure_analysis"]
     scope = "The benchmark is an offline synthetic proxy with controlled observations and observable quality labels."
@@ -141,7 +160,7 @@ def _write_section(payload):
             "under a fixed selection budget. We compare uniform selection, primary-signal ranking, and "
             f"fusion over {protocol['trials']} paired trials with budget {protocol['budget']} per trial. "
             f"The selected version obtained mean top-k recall of {score:.3f}, compared with "
-            f"{signal['Recall']:.3f} for the primary signal alone. Factor-removal ablations isolate "
+            f"{tuned['Recall']:.3f} for tuned fixed fusion. Factor-removal ablations isolate "
             "auxiliary-signal access and quality-dependent weighting within this protocol. "
             f"{scope} The results characterize this proxy task and motivate validation with domain measurements."
         )
@@ -152,7 +171,7 @@ def _write_section(payload):
             "reliability. With heterogeneous noise, pooling observations may obscure degraded behavior "
             "in a meaningful subset of instances. A controlled proxy lets us vary reliability while "
             "holding the target, candidate set, and budget fixed.\n\n"
-            f"{proposal['research_question']} We operationalize this question as top-k recovery from "
+            f"{proposal['problem']} We operationalize this question as top-k recovery from "
             "two noisy observations of an unobserved relevance score. The contribution of this run is "
             "a reproducible benchmark with matched comparators, a component ablation, and a recorded "
             "diagnostic iteration. We evaluate the stated hypothesis within the proxy and distinguish "
@@ -185,7 +204,9 @@ def _write_section(payload):
             f"The selected implementation uses auxiliary weights {protocol['proposed_auxiliary_weight_clean']:.2f} "
             f"and {protocol['proposed_auxiliary_weight_noisy']:.2f} in the clean and noisy strata, respectively. "
             "The primary-only ablation gives the auxiliary source zero weight. The ungated ablation "
-            "assigns equal weights to both observations. Methods select exactly k items per trial."
+            f"uses the tuned auxiliary weight {protocol['baseline_weight']:.2f} in both strata. Methods select exactly k items per trial. "
+            r"Formally, $s_i=(1-w)x_i+wz_i$ for primary observation $x_i$ and auxiliary observation $z_i$. "
+            "The algorithm computes the scores, sorts them in descending order, and retains the first k items."
         )
     elif section == "Experiments & Results":
         text = (
@@ -194,7 +215,8 @@ def _write_section(payload):
             "and reuses it across methods and versions. Recall is the selected fraction of the latent "
             "top-k set. The tables report the mean, its standard error, and stratum-specific means.\n\n"
             f"Uniform selection yielded mean recall of {uniform['Recall']:.3f}. The primary signal achieved "
-            f"{signal['Recall']:.3f}, and the selected fusion method achieved {proposed['Recall']:.3f}. "
+            f"{signal['Recall']:.3f}, tuned fixed fusion achieved {tuned['Recall']:.3f}, "
+            f"and the selected gated method achieved {proposed['Recall']:.3f}. "
             f"In the ablation, a fixed auxiliary weight yielded {no_gate:.3f}. The selected method's noisy "
             f"and clean recalls were {failure['noisy_recall']:.3f} and {failure['clean_recall']:.3f}. "
             "The result tables and corresponding plots below record the measured comparison."
@@ -221,15 +243,19 @@ def _write_section(payload):
 
 
 def _review(payload):
-    if "## Discussion & Limitations" not in payload["paper"] or not payload["papers"]:
-        raise ValueError("The offline reviewer requires a complete draft and its bibliography")
+    revised = "confirmatory study would fix the gate" in payload["paper"]
     return {
-        "scores": {"Novelty": 4, "Soundness": 6, "Experimental Rigor": 5, "Clarity": 7},
-        "findings": [{
+        "scores": {"Originality": 2, "Quality": 3 if revised else 2, "Clarity": 3,
+                   "Significance": 2, "Overall": 5 if revised else 4, "Confidence": 3},
+        "Strengths": ["Matched candidate sets and a recorded selection path."],
+        "Weaknesses": [{
             "section": _SECTION_LIMITATION,
-            "issue": "The robustness claims need to account for benchmark reuse during diagnosis and selection.",
-            "recommendation": "State that the primary score is exploratory and describe an independent validation.",
+            "issue": ("Independent validation remains future work." if revised else
+                      "Reuse of the exploratory sample during selection may inflate the selected score."),
+            "recommendation": "State the evidence scope and describe independent validation.",
         }],
+        "Questions": ["Can quality be measured without access to synthetic strata?"],
+        "Decision": "Borderline reject" if revised else "Reject",
     }
 
 
@@ -272,19 +298,20 @@ class OfflineMockLLM:
     def _answer(stage, payload):
         if stage == "search_terms":
             return _queries(payload["topic"])
-        if stage == "research":
-            return _proposal(payload)
-        if stage == "draft_experiment":
-            return _experiment_code(payload["proposal"]["topic"], 1)
-        if stage == "diagnose_experiment":
-            return _diagnosis(payload)
-        if stage in {"evolve_experiment", "debug_experiment"}:
-            version = 2 if stage == "evolve_experiment" or payload["version"] == "v2" else 1
-            return _experiment_code(payload["proposal"]["topic"], version)
+        if stage == "candidate_ideas":
+            return _candidates(payload)
+        if stage == "novelty_search":
+            return _queries(payload["candidate"]["method_design"])
+        if stage == "novelty_reflection":
+            return _reflection(payload)
+        if stage.startswith("experiment_"):
+            return _experiment(payload)
         if stage == "write_section":
             return _write_section(payload)
         if stage == "cold_review":
             return _review(payload)
+        if stage == "repair_latex":
+            return {"latex": payload["latex"]}
         if stage == "revise_section":
             return _revision(payload)
         raise ValueError(f"Unknown stage: {stage}")

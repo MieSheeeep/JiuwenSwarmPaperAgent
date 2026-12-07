@@ -11,6 +11,7 @@ class Config:
     api_key: str = ""
     api_base_url: str = "https://api.openai.com/v1"
     model_name: str = ""
+    compile_pdf: bool = False
     live_arxiv: bool = False
     literature_file: Path | None = None
 

@@ -13,7 +13,7 @@ from .tree import dump
 
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
-DOWNLOADS = {"paper.md", "paper.tex", "references.bib"}
+DOWNLOADS = {"paper.md", "paper.tex", "references.bib", "paper.pdf"}
 
 
 def local_file(path):
@@ -54,10 +54,10 @@ def details(run):
     def read(relative, fallback=None):
         return read_json(run / relative, fallback)
 
-    tree = read("evolution_tree.json", {"nodes": [], "champion": None})
+    tree = read("bfts_tree.json") or read("evolution_tree.json", {"nodes": [], "champion": None})
     scripts = {
         path.relative_to(run).as_posix(): read_text(path)
-        for path in sorted((run / "scripts").glob("exp_v*.py"))
+        for path in sorted((run / "scripts").glob("exp_*.py"))
         if local_file(path)
     }
     return {
@@ -65,15 +65,16 @@ def details(run):
         "summary": read("run_summary.json", {"status": "starting"}),
         "search": read("literature/search.json"),
         "papers": read("literature/papers.json", []),
-        "research": read("literature/review_matrix.json"),
-        "proposal": read("proposal.json"),
+        "idea": read("idea.json") or read("proposal.json"),
         "tree": tree,
         "scripts": scripts,
         "results": read("results.json"),
         "figures": [path.name for path in figure_paths(run)],
         "paper": read_text(run / "paper.md"),
         "downloads": sorted(name for name in DOWNLOADS if local_file(run / name)),
-        "review": read("review/cold_review.json"),
+        "review_v1": read("review/review_v1.json") or read("review/cold_review.json"),
+        "review_v2": read("review/review_v2.json"),
+        "pdf_status": read("pdf_status.json"),
         "revision": read("review/revision_diff.json"),
     }
 
@@ -153,7 +154,8 @@ def make_server(runs_dir, port=8765):
                 if run is not None and parts[3] == "download" and parts[4] in DOWNLOADS:
                     artifact = run / parts[4]
                     if local_file(artifact):
-                        return self.reply(200, artifact.read_bytes(), "text/plain; charset=utf-8", artifact.name)
+                        mime = "application/pdf" if artifact.suffix == ".pdf" else "text/plain; charset=utf-8"
+                        return self.reply(200, artifact.read_bytes(), mime, artifact.name)
             return self.reply(404, {"error": "Not found"})
 
         def do_POST(self):
@@ -336,6 +338,13 @@ pre {
   background: var(--background);
   font: 12px/1.55 "IBM Plex Mono", Consolas, monospace;
 }
+.stage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.branch { list-style: none; padding-left: 14px; border-left: 1px solid var(--line); }
+.branch button { display: flex; gap: 7px; align-items: center; margin: 5px 0; }
+.branch button[aria-pressed="true"] { outline: 2px solid var(--accent-dark); }
+.badge { border-radius: 12px; background: var(--wash); padding: 1px 7px; }
+.badge.buggy { color: var(--error); }
+.badge.ok { color: var(--accent-dark); }
 .addition { color: var(--accent-dark); }
 .removal { color: var(--error); }
 figure { margin: 0; }
@@ -372,39 +381,43 @@ article p { white-space: pre-line; }
   </form>
   <p id="status" class="status" role="status">Loading runs…</p>
   <nav role="tablist" aria-label="Research artifacts">
-    <button id="literature-tab" role="tab" aria-controls="literature" aria-selected="true">Literature</button>
-    <button id="proposal-tab" role="tab" aria-controls="proposal" aria-selected="false" tabindex="-1">Research proposal</button>
-    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="false" tabindex="-1">Experiments</button>
-    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">Paper &amp; review</button>
+    <button id="ideation-tab" role="tab" aria-controls="ideation" aria-selected="true">Stage 1 Ideation</button>
+    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="false" tabindex="-1">Stage 2 BFTS Tree</button>
+    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">Stage 3 Paper &amp; Figures</button>
+    <button id="review-tab" role="tab" aria-controls="review-panel" aria-selected="false" tabindex="-1">Stage 4 ICLR Review</button>
   </nav>
-  <section id="literature" class="stack" role="tabpanel" aria-labelledby="literature-tab" tabindex="0">
+  <section id="ideation" class="stack" role="tabpanel" aria-labelledby="ideation-tab" tabindex="0">
+    <div class="split">
+      <div class="card"><h2>Selected idea</h2><div id="idea-content"></div></div>
+      <div class="card"><h2>Candidate ranking</h2><div id="candidates"></div></div>
+    </div>
     <div class="heading"><h2>Retrieved papers</h2><p id="source" class="muted source"></p></div>
+    <div id="query-rounds"></div>
     <div id="paper-list" class="papers"><p class="muted">Start a run to retrieve literature.</p></div>
-  </section>
-  <section id="proposal" class="split" role="tabpanel" aria-labelledby="proposal-tab" tabindex="0" hidden>
-    <div class="card"><h2>Research proposal</h2><div id="proposal-content"></div></div>
-    <div class="card"><h2>Literature synthesis</h2><div id="research-content"></div></div>
   </section>
   <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0" hidden>
     <div class="heading"><h2>Experiment evolution</h2><p id="champion" class="source muted"></p></div>
+    <div id="stage-tree" class="stage-grid"></div>
     <div class="split">
       <div class="card">
-        <label class="controls">Experiment version <select id="node" disabled></select></label>
         <div id="node-details"></div>
       </div>
       <div class="card results" id="results"></div>
     </div>
-    <div id="figures" class="papers"></div>
   </section>
   <section id="paper" class="stack" role="tabpanel" aria-labelledby="paper-tab" tabindex="0" hidden>
     <div class="heading"><h2>Final manuscript</h2><div id="downloads" class="controls"></div></div>
+    <p id="pdf-status" class="muted"></p>
+    <div id="figures" class="papers"></div>
+    <article id="manuscript" class="card"></article>
+  </section>
+  <section id="review-panel" class="stack" role="tabpanel" aria-labelledby="review-tab" tabindex="0" hidden>
+    <div class="card"><h2>Review scores</h2><div id="review-scores"></div></div>
     <div class="split">
-      <article id="manuscript" class="card"></article>
-      <div class="stack">
-        <div class="card"><h3>Cold review</h3><div id="review"></div></div>
-        <div class="card"><h3>Revision</h3><div id="revision"></div></div>
-      </div>
+      <div class="card"><h3>Initial review</h3><div id="review-v1"></div></div>
+      <div class="card"><h3>Independent re-review</h3><div id="review-v2"></div></div>
     </div>
+    <div class="card"><h3>Revision diff</h3><div id="revision"></div></div>
   </section>
 </main>
 <script>
@@ -529,31 +542,60 @@ function showPapers(papers, search) {
   if (!papers.length) list.append(message("Retrieved papers will appear here."));
 }
 
+const stageNames = {
+  initial_impl: "2.1 Initial implementation",
+  baseline_tuning: "2.2 Baseline tuning",
+  creative_research: "2.3 Creative research",
+  ablation_and_plotting: "2.4 Ablation and plotting"
+};
+
 function showNode(data) {
-  const version = byId("node");
   const detail = byId("node-details");
   const nodes = data.tree.nodes ?? [];
   const champion = data.tree.champion?.node_id ?? data.tree.champion;
   if (!nodes.some(item => item.node_id === activeNode)) activeNode = champion ?? nodes.at(-1)?.node_id;
-  byId("champion").textContent = champion ? "Selected experiment · " + champion : "";
-  version.replaceChildren(...nodes.map(item => {
-    const lineage = item.parent_id ? item.parent_id + " → " : "";
-    return new Option(lineage + item.node_id + (item.status ? " · " + item.status : ""), item.node_id);
+  byId("champion").textContent = champion ? "Selected experiment " + champion : "";
+  const stages = data.tree.stages ?? (nodes.length ? [{id: "legacy", stage_best_node: champion}] : []);
+  function branch(group, parent) {
+    const list = node("ul", undefined, "branch");
+    for (const item of group.filter(entry => parent ? entry.parent_id === parent.node_id :
+      !group.some(candidate => candidate.node_id === entry.parent_id))) {
+      const row = node("li");
+      const button = node("button", [item.node_id, item.action].filter(Boolean).join(" "));
+      button.type = "button";
+      button.dataset.nodeId = item.node_id;
+      button.setAttribute("aria-pressed", item.node_id === activeNode);
+      button.append(node("span", item.status, "badge " + item.status));
+      button.onclick = () => {
+        activeNode = item.node_id;
+        showNode(data);
+        byId("stage-tree").querySelector('[aria-pressed="true"]')?.focus();
+      };
+      row.append(button);
+      if (group.some(child => child.parent_id === item.node_id)) row.append(branch(group, item));
+      list.append(row);
+    }
+    return list;
+  }
+  byId("stage-tree").replaceChildren(...stages.map(stage => {
+    const card = node("section", undefined, "card");
+    card.append(node("h3", stageNames[stage.id] ?? "Previous run"));
+    if (stage.seed) card.append(node("p", "Seed " + stage.seed, "muted"));
+    if (stage.stage_best_node) card.append(node("p", "Winner " + stage.stage_best_node, "muted"));
+    card.append(branch(nodes.filter(item => (item.stage ?? "legacy") === stage.id)));
+    return card;
   }));
-  version.disabled = !nodes.length;
-  version.value = activeNode ?? "";
   const selected = nodes.find(item => item.node_id === activeNode);
   if (!selected) {
-    detail.replaceChildren(message("Code and diagnosis will appear after execution."));
+    detail.replaceChildren(message("Code and metrics appear after execution."));
     return;
   }
-  const {node_id, parent_id, code_path, code_diff, ...metadata} = selected;
-  detail.replaceChildren(record(metadata));
+  const {node_id, code_path, code_diff, ...metadata} = selected;
+  detail.replaceChildren(node("h3", node_id), record(metadata));
   if (code_path in data.scripts) {
     detail.append(collapsible("Python source", node("pre", data.scripts[code_path])));
   }
   if (code_diff) detail.append(collapsible("Code diff", diffBlock(code_diff)));
-  version.onchange = () => { activeNode = version.value; showNode(data); version.focus(); };
 }
 
 function imageFigure(filename, runUrl, caption) {
@@ -618,21 +660,39 @@ function showPaper(data, runUrl) {
       } else article.append(node("p", block));
     }
   }
-  byId("review").replaceChildren(data.review ? record(data.review) : message("Review will appear here."));
-  byId("revision").replaceChildren(data.revision ? record(data.revision) : message("Revisions will appear here."));
+  byId("pdf-status").textContent = data.pdf_status ? "PDF " + pretty(data.pdf_status.status) : "";
+}
+
+function showReview(data) {
+  const {review_v1, review_v2, revision} = data;
+  byId("review-v1").replaceChildren(review_v1 ? record(review_v1) : message("Initial review pending."));
+  byId("review-v2").replaceChildren(review_v2 ? record(review_v2) : message("Re-review pending."));
+  const dimensions = Object.keys(review_v1?.scores ?? {});
+  byId("review-scores").replaceChildren(dimensions.length ? table(
+    ["Dimension", "Initial", "Re-review"],
+    dimensions.map(key => [key, review_v1.scores[key], review_v2?.scores?.[key] ?? "Pending"])
+  ) : message("Review scores pending."));
+  byId("revision").replaceChildren(revision?.diff ? diffBlock(revision.diff) :
+    message(revision ? "No text changes." : "Revision pending."));
 }
 
 function render(data, path) {
-  const {summary, papers, search, research, proposal} = data;
-  const statusText = [summary.topic || data.id, pretty(summary.status || "starting"), summary.error];
-  byId("status").textContent = statusText.filter(Boolean).join(" · ");
+  const {summary, papers, search, idea} = data;
+  const statusText = [summary.topic || data.id, pretty(summary.status || "starting"), summary.stage, summary.error];
+  byId("status").textContent = statusText.filter(Boolean).join(" ? ");
   byId("status").dataset.state = summary.status;
   showPapers(papers, search);
-  byId("proposal-content").replaceChildren(proposal ? record(proposal) : message("The selected proposal will appear here."));
-  byId("research-content").replaceChildren(research ? record(research) : message("Research gaps and candidate ideas will appear here."));
+  const {candidates, ...selected} = idea ?? {};
+  byId("idea-content").replaceChildren(idea ? record(selected) : message("Selected idea pending."));
+  byId("candidates").replaceChildren(...(candidates ?? []).map(item =>
+    collapsible(item.title, record(item))));
+  byId("query-rounds").replaceChildren(...(search?.rounds?.length ? [
+    collapsible("Search rounds", record({rounds: search.rounds}))
+  ] : []));
   showNode(data);
   showResults(data, path);
   showPaper(data, path);
+  showReview(data);
 }
 
 async function refresh(force = false) {
