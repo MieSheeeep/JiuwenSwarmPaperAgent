@@ -27,6 +27,7 @@ python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon L
 - `--mode offline` 使用随附的真实书目记录和确定性模型替身。实验在 Python 子进程中计算，由主题构建合成排序代理任务。
 - `--live-arxiv` 可为离线流程启用真实检索，`--literature-file` 可用本地 JSON 或 Atom XML 作为文献来源。
 - `--compile-pdf` 使用本地 `pdflatex`、`bibtex` 编译，并在失败时按日志尝试最多两次修复。默认导出 TeX 源文件，状态见 `pdf_status.json`。
+- 用 `--stage-budgets path/to/budgets.json` 覆盖搜索预算，例如 `{"creative_research":{"max_steps":8,"num_drafts":3,"max_debug_depth":2}}`。
 - 每次使用一个新的输出目录。`--timeout` 设置模型请求、实验和单次编译命令的超时秒数。
 
 实验执行器按节点保存工作目录和日志。生成的 Python 使用当前进程的操作系统权限运行，工作目录和凭据剥离提供进程级隔离。

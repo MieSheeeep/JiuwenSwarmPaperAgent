@@ -25,10 +25,20 @@ class IdeationAgent:
         def search(stage, payload):
             queries = self.llm.complete(stage, skill, payload).get("queries")
             expression = arxiv_query(queries)
-            records = search_arxiv(queries) if live else offline_literature(topic)
-            rounds.append({"queries": queries, "arxiv_query": expression,
-                           "hits": [item["cite_key"] for item in records]})
-            papers.update((item["arxiv_id"], item) for item in records)
+            entry = {"phase": stage, "queries": queries, "arxiv_query": expression}
+            if "candidate" in payload:
+                entry["candidate"] = payload["candidate"]["title"]
+            rounds.append(entry)
+            try:
+                records = (search_arxiv(queries, allow_empty=stage == "novelty_search")
+                           if live else offline_literature(topic))
+            except (RuntimeError, ValueError) as exc:
+                entry["error"] = str(exc)
+                export()
+                raise
+            entry["hits"] = [item["cite_key"] for item in records]
+            for item in records:
+                papers.setdefault(item["arxiv_id"], item)
 
         def export():
             records = list(papers.values())
@@ -58,8 +68,9 @@ class IdeationAgent:
             records = export()
         keys = {item["cite_key"] for item in records}
         for candidate in candidates:
+            candidate_queries = [entry for entry in rounds if entry.get("candidate") == candidate["title"]]
             reflection = self.llm.complete("novelty_reflection", skill, {
-                **context, "candidate": candidate, "papers": records,
+                **context, "candidate": candidate, "papers": records, "candidate_search": candidate_queries,
             })
             scores = reflection.get("scores")
             if not isinstance(scores, dict) or any(type(scores.get(key)) is not int

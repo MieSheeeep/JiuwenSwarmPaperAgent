@@ -17,6 +17,7 @@ def main():
     literature = run.add_mutually_exclusive_group()
     literature.add_argument("--literature-file", type=Path, help="Read local arXiv Atom XML or paper JSON")
     literature.add_argument("--live-arxiv", action="store_true", help="Query arXiv even in offline mode")
+    run.add_argument("--stage-budgets", type=Path, help="JSON overrides keyed by BFTS stage name")
     run.add_argument("--compile-pdf", action="store_true", help="Compile the revised paper using pdflatex and BibTeX")
     run.add_argument("--timeout", type=int, default=defaults.timeout)
     run.add_argument("--output", type=Path, required=True)
@@ -54,7 +55,8 @@ def main():
 
     try:
         config = Config.from_env(topic=args.topic, mode=args.mode, timeout=args.timeout,
-                                 compile_pdf=args.compile_pdf, live_arxiv=args.live_arxiv, literature_file=args.literature_file)
+                                 stage_budgets=args.stage_budgets, compile_pdf=args.compile_pdf,
+                                 live_arxiv=args.live_arxiv, literature_file=args.literature_file)
         summary = ResearchOrchestrator(config, args.output).run(reserved=args.reserved_output)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Run failed: {exc}", file=sys.stderr)

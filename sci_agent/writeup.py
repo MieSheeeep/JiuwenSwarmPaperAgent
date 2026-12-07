@@ -38,8 +38,12 @@ class WriteupAgent:
         for figure in figures:
             if not FIGURE_PATH.fullmatch(figure) or not (self.root / figure).is_file():
                 raise ValueError(f"Invalid experiment figure: {figure}")
+        nodes = {node["node_id"]: node for node in tree["nodes"]}
+        best_path = [{key: nodes[node_id][key] for key in
+                      ("node_id", "parent_id", "stage", "action", "status", "primary_metric", "rationale")}
+                     for node_id in tree["best_path"]]
         self.context = {"idea": idea, "papers": papers, "results": results, "figures": figures,
-                        "best_path": tree["best_path"], "stage_winners": tree["stage_winners"]}
+                        "best_path": best_path, "stage_winners": tree["stage_winners"]}
         self.citation_keys = {paper["cite_key"] for paper in papers}
         if any(not CITE_KEY.fullmatch(key) for key in self.citation_keys):
             raise ValueError("Literature contains an invalid BibTeX key")

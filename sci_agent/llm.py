@@ -209,6 +209,12 @@ def _write_section(payload):
             "The algorithm computes the scores, sorts them in descending order, and retains the first k items."
         )
     elif section == "Experiments & Results":
+        path_scores = {node["node_id"]: node["primary_metric"]["value"]
+                       for node in payload["best_path"] if node["primary_metric"]}
+        trajectory = ", ".join(
+            f"{stage.replace('_', ' ')} {path_scores[node]:.3f}"
+            for stage, node in payload["stage_winners"].items()
+        )
         text = (
             f"We ran {protocol['trials']} trials over {protocol['candidates_per_trial']} candidates each, "
             f"keeping k at {protocol['budget']}. The code derives the random stream from a hash of the topic "
@@ -219,6 +225,7 @@ def _write_section(payload):
             f"and the selected gated method achieved {proposed['Recall']:.3f}. "
             f"In the ablation, a fixed auxiliary weight yielded {no_gate:.3f}. The selected method's noisy "
             f"and clean recalls were {failure['noisy_recall']:.3f} and {failure['clean_recall']:.3f}. "
+            f"The stage winners recorded the following recall values during search: {trajectory}. "
             "The result tables and corresponding plots below record the measured comparison."
         )
     elif section == _SECTION_LIMITATION:

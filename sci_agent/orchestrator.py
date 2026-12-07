@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from .bfts import ExperimentManager
+from .bfts import ExperimentManager, load_budgets
 from .llm import OfflineMockLLM, OpenAICompatibleLLM
 from .ideation import IdeationAgent
 from .reviewer import ReviewerAgent
@@ -21,6 +21,7 @@ class ResearchOrchestrator:
         topic = config.topic.strip()
         if not topic:
             raise ValueError("A nonempty research topic is required")
+        budgets = load_budgets(config.stage_budgets)
         if reserved:
             if not self.output.is_dir() or any(entry.name != "console.log" for entry in self.output.iterdir()):
                 raise FileExistsError(self.output)
@@ -46,7 +47,8 @@ class ResearchOrchestrator:
             )
             summary["paper_count"] = len(papers)
             progress("experiments")
-            results, figures, champion = ExperimentManager(llm, skills, self.output, config.timeout).run(idea)
+            manager = ExperimentManager(llm, skills, self.output, config.timeout, budgets)
+            results, figures, champion = manager.run(idea)
             summary.update(champion=champion, primary_metric=results["primary_metric"])
             progress("writing")
             tree = json.loads((self.output / "bfts_tree.json").read_text(encoding="utf-8"))

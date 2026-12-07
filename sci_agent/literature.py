@@ -123,7 +123,7 @@ def arxiv_query(queries):
     return " OR ".join(clauses)
 
 
-def search_arxiv(queries, *, limit=10, timeout=20):
+def search_arxiv(queries, *, limit=10, timeout=20, allow_empty=False):
     """Fetch a ranked batch from the legacy arXiv API, with no synthetic fallback."""
     if not 8 <= limit <= 12:
         raise ValueError("The literature result limit must be between 8 and 12")
@@ -146,7 +146,7 @@ def search_arxiv(queries, *, limit=10, timeout=20):
         papers = parse_atom(xml)
     except OSError as exc:
         raise RuntimeError(f"arXiv Atom request failed at {ARXIV_API}: {exc}") from exc
-    if not papers:
+    if not papers and not allow_empty:
         raise RuntimeError("arXiv returned no papers for the search queries")
     return papers[:limit]
 

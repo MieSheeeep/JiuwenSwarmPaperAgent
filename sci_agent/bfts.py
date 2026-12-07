@@ -30,6 +30,20 @@ STAGES = {
 }
 
 
+def load_budgets(path):
+    if path is None:
+        return {}
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict) or config.keys() - STAGES.keys():
+        raise ValueError("Stage budgets must map known stage names to budget objects")
+    budgets = {}
+    for stage, override in config.items():
+        if not isinstance(override, dict) or override.keys() - vars(STAGES[stage]).keys():
+            raise ValueError(f"Invalid budget fields for {stage}")
+        budgets[stage] = StageBudget(**{**vars(STAGES[stage]), **override})
+    return budgets
+
+
 class BestFirstTreeSearch:
     def __init__(self, tree, stage, budget, seed=None):
         self.tree = tree
