@@ -1,7 +1,0 @@
-{
-  "literature_query": "all:retrieval AND all:question",
-  "dataset_provider": "hotpotqa-distractor",
-  "dataset_rows": 40,
-  "dataset_seed": 20261107,
-  "generate_method": true
-}
