@@ -110,10 +110,10 @@ def parse_atom(xml):
 
 
 def _keyword_groups(queries):
-    if not isinstance(queries, list) or not 2 <= len(queries) <= 3:
-        raise ValueError("Expected two or three literature search queries")
+    if not isinstance(queries, list) or not queries:
+        raise ValueError("Expected at least one literature search query")
     groups = []
-    for query in queries:
+    for query in queries[:4]:
         if not isinstance(query, str) or not 1 <= len(query) <= 240:
             raise ValueError("Each literature query must be a short concept group")
         words = re.findall(r"[^\W_]+", query.casefold())

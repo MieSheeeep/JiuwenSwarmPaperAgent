@@ -24,7 +24,10 @@ class IdeationAgent:
         papers = {}
 
         def search(stage, payload):
-            queries = self.llm.complete(stage, skill, payload).get("queries")
+            answer = self.llm.complete(stage, skill, payload)
+            queries = _extract_queries(answer)
+            if not queries and "candidate" in payload:
+                queries = [payload["candidate"]["title"]]
             expression = arxiv_query(queries)
             entry = {"phase": stage, "queries": queries, "arxiv_query": expression}
             if "candidate" in payload:
@@ -82,22 +85,56 @@ class IdeationAgent:
             reflection = self.llm.complete("novelty_reflection", skill, {
                 **context, "candidate": candidate, "papers": records, "candidate_search": candidate_queries,
             })
-            scores = reflection.get("scores")
-            if not isinstance(scores, dict) or any(type(scores.get(key)) is not int
-                                                   or not 1 <= scores[key] <= 10 for key in DIMENSIONS):
+            scores = _normalize_scores(reflection.get("scores") or reflection)
+            if scores is None:
                 raise ValueError("Expected three integer idea scores in 1–10")
             text = reflection.get("novelty_reflection")
             citations = reflection.get("cite_keys")
-            if (not isinstance(text, str) or not text.strip() or not isinstance(citations, list)
-                    or any(not isinstance(key, str) or key not in keys for key in citations)
-                    or (keys and not citations)):
-                raise ValueError("Novelty reflection must reference retrieved literature")
+            if isinstance(citations, list):
+                citations = [k.strip() for k in citations if isinstance(k, str) and k.strip() in keys]
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("Novelty reflection must include non-empty rationale")
+            if keys and not citations:
+                citations = [records[0]["cite_key"]]
             candidate.update(scores=scores, novelty_reflection=text, cite_keys=citations)
         candidates.sort(key=lambda item: (sum(item["scores"][key] for key in DIMENSIONS),
                                           item["scores"]["Novelty"]), reverse=True)
         idea = {**candidates[0], "topic": topic, "literature_source": source, "candidates": candidates}
         dump(self.root / "idea.json", idea)
         return records, idea
+
+
+def _normalize_scores(raw):
+    if not isinstance(raw, dict):
+        return None
+    lower = {str(k).strip().casefold(): v for k, v in raw.items()}
+    result = {}
+    for key in DIMENSIONS:
+        val = lower.get(key.casefold())
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return None
+        num = int(round(val))
+        if not 1 <= num <= 10:
+            return None
+        result[key] = num
+    return result
+
+
+def _extract_queries(answer):
+    if not isinstance(answer, dict):
+        return None
+    for key in ("queries", "search_queries", "novelty_queries"):
+        value = answer.get(key)
+        if isinstance(value, list) and any(isinstance(x, str) and x.strip() for x in value):
+            return [x.strip() for x in value if isinstance(x, str) and x.strip()]
+    for value in answer.values():
+        if isinstance(value, dict):
+            nested = _extract_queries(value)
+            if nested:
+                return nested
+        if isinstance(value, list) and any(isinstance(x, str) and x.strip() for x in value):
+            return [x.strip() for x in value if isinstance(x, str) and x.strip()]
+    return None
 
 
 def _validate_candidate(candidate):

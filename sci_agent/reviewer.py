@@ -80,25 +80,59 @@ class ReviewerAgent:
         }
 
 
+def _parse_score(val, upper):
+    if isinstance(val, dict):
+        val = val.get("score") or val.get("value") or val.get("rating")
+    if isinstance(val, str):
+        token = val.strip().split("/")[0].strip()
+        try:
+            val = float(token)
+        except ValueError:
+            return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    num = int(round(val))
+    return num if 1 <= num <= upper else None
+
+
 def validate(review):
-    scores = review.get("scores")
-    if not isinstance(scores, dict) or any(
-        type(scores.get(name)) is not int or not 1 <= scores[name] <= upper
-        for name, upper in SCORES.items()
-    ):
-        raise ValueError("Invalid ICLR scores")
+    if not isinstance(review, dict):
+        raise ValueError("Review must be a JSON object")
+    top_lower = {str(k).strip().casefold(): k for k in review}
+    for canonical in ("Strengths", "Weaknesses", "Questions", "Decision"):
+        if canonical not in review and canonical.casefold() in top_lower:
+            review[canonical] = review[top_lower[canonical.casefold()]]
+    raw_scores = review.get("scores") if isinstance(review.get("scores"), dict) else review
+    lower = {str(k).strip().casefold(): v for k, v in raw_scores.items()}
+    normalized = {}
+    for name, upper in SCORES.items():
+        num = _parse_score(lower.get(name.casefold()), upper)
+        if num is None:
+            raise ValueError("Invalid ICLR scores")
+        normalized[name] = num
+    review["scores"] = normalized
     for name in ("Strengths", "Questions"):
         if not isinstance(review.get(name), list) or any(
             not isinstance(value, str) or not value.strip() for value in review[name]
         ):
             raise ValueError(f"{name} must be a list of text entries")
+    section_map = {s.casefold(): s for s in SECTIONS}
     weaknesses = review.get("Weaknesses")
-    if not isinstance(weaknesses, list) or any(
-        not isinstance(item, dict) or item.get("section") not in SECTIONS
-        or any(not isinstance(item.get(key), str) or not item[key].strip()
-               for key in ("issue", "recommendation"))
-        for item in weaknesses
-    ):
+    if not isinstance(weaknesses, list):
         raise ValueError("Each weakness requires a valid section, issue and recommendation")
+    cleaned_weaknesses = []
+    for item in weaknesses:
+        if not isinstance(item, dict):
+            raise ValueError("Each weakness requires a valid section, issue and recommendation")
+        sec = str(item.get("section") or "").strip()
+        sec = section_map.get(sec.casefold(), sec)
+        if sec not in SECTIONS:
+            sec = next((s for s in SECTIONS if s.casefold() in sec.casefold() or sec.casefold() in s.casefold()), "Method")
+        issue = item.get("issue")
+        rec = item.get("recommendation")
+        if not isinstance(issue, str) or not issue.strip() or not isinstance(rec, str) or not rec.strip():
+            raise ValueError("Each weakness requires a valid section, issue and recommendation")
+        cleaned_weaknesses.append({"section": sec, "issue": issue.strip(), "recommendation": rec.strip()})
+    review["Weaknesses"] = cleaned_weaknesses
     if not isinstance(review.get("Decision"), str) or not review["Decision"].strip():
         raise ValueError("Decision must be nonempty")

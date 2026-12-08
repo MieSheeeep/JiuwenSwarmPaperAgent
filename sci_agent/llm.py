@@ -69,7 +69,7 @@ class OpenAICompatibleLLM:
             choice = data["choices"][0]
             if choice.get("finish_reason") == "length":
                 raise ValueError(f"Model response was truncated at {stage}")
-            answer = json.loads(choice["message"]["content"])
+            answer = _parse_json_object(choice["message"]["content"])
             if not isinstance(answer, dict):
                 raise ValueError("Model response must be a JSON object")
             event["status"] = "ok"
@@ -85,6 +85,20 @@ class OpenAICompatibleLLM:
             event["elapsed_sec"] = perf_counter() - start
             with self.log.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(event) + "\n")
+
+
+def _parse_json_object(raw):
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        if start == -1:
+            raise
+        obj, _ = json.JSONDecoder().raw_decode(text, start)
+        return obj
 
 
 def visual_review_skipped():
