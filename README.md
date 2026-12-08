@@ -1,81 +1,46 @@
-# JiuwenSwarmPaperAgent
+# Sci Agent
 
-基于华为 **openJiuwen / JiuwenSwarm** 的科研论文自动生成系统：支持 **Agent 记忆引擎与上下文预算（`agent_memory`）**、**Pilot 剪枝与决策成本审计（`pilot_pruning`）** 等多主题路由，覆盖「文献包/检索 → 选题锦标赛 → 事前验收协议 → 探针剪枝 → 确定性/模型实验 → 证据台账 → 离线/真模型写作 → 上下文隔离冷审 → 四层自动化出版质检 → ICLR 2026 交付导出」全链路。
+这是 Sakana AI《The AI Scientist-v2》的四阶段渐进式树搜索（BFTS）轻量复现。原系统在 ICLR 2025 workshop 进行自动投稿评估。本项目使用本地串行搜索和下面的调度顺序。[原论文](https://arxiv.org/abs/2504.08066) · [官方实现](https://github.com/SakanaAI/AI-Scientist-v2) · [Workshop 实验](https://sakana.ai/ai-scientist-first-publication/)
 
----
+## 快速开始
 
-## 一、核心目录导览
+使用 Python 3.11 或更新版本。离线流程可使用标准库完成。科学计算与测试依赖列在 `requirements.txt` 中。
 
-| 层级 | 目录/文件 | 内容 |
-|---|---|---|
-| **核心可运行项目** | `research/` | 11 阶段契约状态机、多主题路由、`paper_agent.py` 双模主干、冷审与顶会面板、四层质检、交付打包器 |
-| | `skills/jiuwenswarm-paper-agent/` | 原生 JiuwenSwarm 科研 Team Skill（`SKILL.md` + `config/team_config.yaml`） |
-| | `upstream_jiuwen_rails/` & `output/framework_contribution.patch` | 3 类 JiuwenSwarm Harness Rail 扩展（`ContextBudgetRail`、`VersionedMemoryRail`、`FrozenMessagesRail`）补丁与离线副本 |
-| | `baseline/`、`datasets/`、`sources/` | 基础运行时、冻结离线数据缓存与文献参考资料 |
-| | `workbench/`、`frontend/` | 本地中文可视化工作台（只读查看实验、账本与论文，不产生 API 消耗） |
-| **官方赛题交付文档** | `docs/architecture.md`、`docs/module_call.md`、`docs/innovation.md` | 架构设计、openJiuwen 模块调用、核心创新点说明 |
-| | `framework_contribution.md`、`resource_report.md`、`提交说明.md` | 框架贡献与 PR 指引、全口径资源总账、赛题提交目录与核对清单 |
-| **自动化测试套件** | `tests/`、`pytest.ini` | 离线核心回归 + 跨主题端到端生成与四层质检测试（零网络、零费用） |
-| **历史归档** | `extras/` | 历史阶段日志、旧组号材料与课程文档脚本（已清理 38MB 第三方 `ppt-master` 冗余资产） |
+~~~powershell
+python -m sci_agent doctor
+python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon LLM Agents" --mode offline --output runs/aiscientist_v2_demo
+python -m sci_agent web --runs-dir runs --port 8765
+python -m pytest -v --tb=short
+~~~
 
----
+在本地控制台切换 Ideation、BFTS Tree、Paper & Figures 和 ICLR Review。树视图按实验子阶段显示父子分支，可以点击节点查看代码差异和实际指标。
 
-## 二、快速复现
+## 在线运行
 
-### 1. 环境自检（零费用）
-```bash
-python -m research doctor --skip-api-probe
-```
+~~~powershell
+$env:OPENAI_API_KEY = "<provider key>"
+$env:MODEL_NAME = "<model>"
+python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon LLM Agents" --mode live --output runs/my_paper --compile-pdf
+~~~
 
-### 2. 一键离线生成 Agent 记忆与上下文预算论文（贴合赛题 Agent 方向，4 层质检全 PASS）
-```bash
-python -m research generate \
-  --study agent_memory \
-  --literature-file tests/fixtures/agent_memory_literature_pack.json \
-  --output-dir output/runs/agent_memory_offline
-```
+- `--mode live` 调用 OpenAI 兼容 Chat Completions API 和 arXiv Atom API。可设置 `API_BASE_URL`，密钥优先顺序为 `API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。仅配置 DeepSeek 密钥时默认使用 DeepSeek 和 `deepseek-chat`。
+- `--mode offline` 使用随附的真实书目记录和确定性模型替身。实验在 Python 子进程中计算，由主题构建合成排序代理任务。
+- `--live-arxiv` 可为离线流程启用真实检索，`--literature-file` 可用本地 JSON 或 Atom XML 作为文献来源。
+- `--compile-pdf` 使用本地 `pdflatex`、`bibtex` 编译，并在失败时按日志尝试最多两次修复。默认导出 TeX 源文件，状态见 `pdf_status.json`。
+- 用 `--stage-budgets path/to/budgets.json` 覆盖搜索预算，例如 `{"creative_research":{"max_steps":8,"num_drafts":3,"max_debug_depth":2}}`。
+- 每次使用一个新的输出目录。`--timeout` 设置模型请求、实验和单次编译命令的超时秒数。
 
-### 3. 一键离线生成 Pilot 剪枝与决策成本审计论文（跨主题演示）
-```bash
-python -m research generate \
-  --study pilot_pruning \
-  --literature-file tests/fixtures/sample_literature_pack.json \
-  --output-dir output/runs/pilot_pruning_offline
-```
+实验执行器按节点保存工作目录和日志。生成的 Python 使用当前进程的操作系统权限运行，工作目录和凭据剥离提供进程级隔离。
 
-### 4. 运行选题锦标赛筛选（`TopicTournament` + `TopicGate`）
-```bash
-python -m research.workflow --project output/runs/tournament_demo tournament \
-  --literature-file tests/fixtures/agent_memory_literature_pack.json \
-  --auto-fallback --oop-domination-margin 0.05
-```
+## 产物
 
-### 5. 接入真实大模型与 openJiuwen SDK（环境变量注入 Key）
-```powershell
-$env:API_KEY = "sk-your-key"
-$env:API_BASE_URL = "https://api.deepseek.com"
-$env:MODEL_NAME = "deepseek-chat"
-python -m research generate --study agent_memory `
-  --literature-file tests/fixtures/agent_memory_literature_pack.json `
-  --output-dir output/runs/agent_memory_live --enable-model --use-sdk --max-budget-usd 0.50
-```
-* 支持 `API_KEY` / `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`，默认预算护栏 `--max-budget-usd 0.50`；
-* `--use-sdk` 在检测到 `openjiuwen` 时自动经 `OpenJiuwenSDKGateway`（`ReActAgent + FrozenMessagesRail`）调用，未安装时诚实降级并写入 `fallback_reasons`；加 `--strict-live` 则严格非 0 退出；
-* `--compile-pdf` 自动适配 Linux TeX Live 与 Windows MiKTeX（不再硬编码 `-disable-installer`）。
+| 路径 | 内容 |
+| --- | --- |
+| `idea.json`、`literature/` | 三个候选、评分、新颖性反思、检索轮次和来源 |
+| `bfts_tree.json`、`scripts/`、`executions/` | 四阶段、晋级路径、节点代码、Diff 和执行日志 |
+| `results.json`、`figures/` | 获选结果、主对照图、消融图和树搜索图 |
+| `paper.md`、`paper.tex`、`references.bib` | 匿名七章稿件和可追溯引用 |
+| `review/` | 初审、修订 Diff、独立复审 |
+| `llm_calls.jsonl`、`run_summary.json` | 请求状态、在线用量和运行状态 |
 
-### 6. 运行自动化测试套件
-```bash
-python -m pytest -m "offline_core or e2e_offline" -q --tb=short
-```
-
----
-
-## 三、证据溯源与科学边界
-
-| 证据类别 | 位置 | 说明与边界 |
-|---|---|---|
-| 现场端到端产物 | `output/runs/<run_id>/` | 一条 `generate` 命令生成完整论文、图件、证据账本与四层质检（`L1–L4`）；不入库，可随时重跑 |
-| 历史冻结论文与评审 | `output/review_upgrade_20261106/paper/`、`output/paper/`、`docs/external_reviews/` | 保留历史记忆升级稿、初版基线稿与第三轮 Pilot 审计论文的 Stanford Agentic Reviewer **4.9 / 10** 盲审全文（私有 Token 已从公开仓库脱敏移除）；不代表 ICLR 录用或最终赛题总分 |
-| 第三方质检技能包 | `research/skillpacks/open-research-skills/` | 固定提交只读调用，不修改第三方校验器源码 |
-
-统一科学边界：摘要级文献阅读不证明全局新颖性；离线确定性基准不替代真实大规模在线模型评测；超出已注册执行器的主题返回 `implementation_required` 并输出 `method_program.json`，绝不编造实验结果。
+详见[架构文档](docs/ARCHITECTURE.md)。

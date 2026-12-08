@@ -1,62 +1,13 @@
-.venv/
-runtime/
 __pycache__/
+.pytest_cache/
+.venv/
+/runs/
 *.pyc
-.env
-*.key
-*.pem
-
-# Local competition uploads contain private review tokens and screenshots.
-/submission/
-/logs/
-/config.local/
-config.local.yaml
-PaperReview-AccessToken.txt
-*AccessToken*
 *.zip
-
-# Regenerable document build files and machine-specific audit.
-*.aux
-*.log
-*.out
-*.toc
-/output/paper/preview-page-*.png
-/output/verification.json
-.DS_Store
-Thumbs.db
-
-# Read-only upstream research references; revisions are pinned in sources.
-/sources/reference_repos/
-
-# Local workbench dependencies and generated assets.
-/frontend/node_modules/
-/frontend/dist/
-/frontend/test-results/
-/frontend/playwright-report/
-/output/workbench-preview/
-/output/workbench/
-/sources/model_cache/
-/sources/external_benchmarks/
-/output/review_upgrade_20261106/external_protocol/tasks.json
-
-# Raw research runs stay local; publish selected reviewed deliverables explicitly.
-/output/discovery_*/
-/output/memory_live_*/
-/output/memory_paper_*/
-/output/research_v2/
-/output/review_upgrade_*/
-/output/claim_revision_*/
-/output/workbench_analysis_*/
-/output/generic_qa_*/
-
-# Local ppt-master workspace and git clone
+/logs/
 /ppt-master/
 /projects/
-
-/output/public_qa_*/
-/output/framework_*/
-/output/trial_*/
-/research/workflow/missingness_study/data/
-
-# Generated paper runs (large; regenerate with python -m research generate).
-/output/runs/
+/runtime/
+/submission/
+/output/*
+!/output/framework_contribution.patch

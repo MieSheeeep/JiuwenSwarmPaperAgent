@@ -1,0 +1,35 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Config:
+    topic: str = ""
+    mode: str = "offline"
+    timeout: int = 90
+    api_key: str = ""
+    api_base_url: str = "https://api.openai.com/v1"
+    model_name: str = ""
+    stage_budgets: Path | None = None
+    compile_pdf: bool = False
+    live_arxiv: bool = False
+    literature_file: Path | None = None
+
+    def __post_init__(self):
+        if self.mode not in {"offline", "live"} or self.timeout < 1:
+            raise ValueError("Expected mode offline/live and a positive timeout")
+        if self.literature_file is not None and self.live_arxiv:
+            raise ValueError("Choose either --literature-file or --live-arxiv")
+
+    @classmethod
+    def from_env(cls, **kwargs):
+        api_key = os.getenv("API_KEY")
+        deepseek_key = os.getenv("DEEPSEEK_API_KEY")
+        openai_key = os.getenv("OPENAI_API_KEY")
+        deepseek = not api_key and bool(deepseek_key)
+        default_url = "https://api.deepseek.com/v1" if deepseek else "https://api.openai.com/v1"
+        default_model = "deepseek-chat" if deepseek else ""
+        return cls(api_key=api_key or deepseek_key or openai_key or "",
+                   api_base_url=os.getenv("API_BASE_URL") or default_url,
+                   model_name=os.getenv("MODEL_NAME") or default_model, **kwargs)
