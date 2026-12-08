@@ -365,38 +365,38 @@ article p { white-space: pre-line; }
 <body>
 <main>
   <header>
-    <div class="brand">Sci Agent</div>
-    <label class="history">Run history <select id="history"><option value="">No runs yet</option></select></label>
+    <div class="brand">Sci Agent · 自动科研智能体</div>
+    <label class="history">历史运行记录 <select id="history"><option value="">暂无运行记录</option></select></label>
   </header>
-  <h1>Research Console</h1>
+  <h1>科研控制台</h1>
   <form id="run">
-    <label class="topic">Research topic
-      <input id="topic" required maxlength="1000" placeholder="Adaptive context compression for long-horizon agents">
+    <label class="topic">研究主题
+      <input id="topic" required maxlength="1000" placeholder="例如：长程大模型智能体的自适应上下文压缩">
     </label>
-    <label>Mode
-      <select id="mode"><option value="offline">Offline</option><option value="live">Live</option></select>
+    <label>运行模式
+      <select id="mode"><option value="offline">离线演练</option><option value="live">真实模型 (Live)</option></select>
     </label>
-    <button id="start" class="primary" type="submit">Start research</button>
-    <label id="arxiv-option" class="check"><input type="checkbox" id="live-arxiv"> Search arXiv in offline mode</label>
+    <button id="start" class="primary" type="submit">开始生成论文</button>
+    <label id="arxiv-option" class="check"><input type="checkbox" id="live-arxiv"> 离线模式下联网检索 arXiv 真实文献</label>
   </form>
-  <p id="status" class="status" role="status">Loading runs…</p>
-  <nav role="tablist" aria-label="Research artifacts">
-    <button id="ideation-tab" role="tab" aria-controls="ideation" aria-selected="true">Stage 1 Ideation</button>
-    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="false" tabindex="-1">Stage 2 BFTS Tree</button>
-    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">Stage 3 Paper &amp; Figures</button>
-    <button id="review-tab" role="tab" aria-controls="review-panel" aria-selected="false" tabindex="-1">Stage 4 ICLR Review</button>
+  <p id="status" class="status" role="status">正在加载运行记录…</p>
+  <nav role="tablist" aria-label="科研产物阶段">
+    <button id="ideation-tab" role="tab" aria-controls="ideation" aria-selected="true">阶段 1 · 文献与选题</button>
+    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="false" tabindex="-1">阶段 2 · 树搜索实验 (BFTS)</button>
+    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">阶段 3 · 论文与图表</button>
+    <button id="review-tab" role="tab" aria-controls="review-panel" aria-selected="false" tabindex="-1">阶段 4 · 模拟审稿与修订</button>
   </nav>
   <section id="ideation" class="stack" role="tabpanel" aria-labelledby="ideation-tab" tabindex="0">
     <div class="split">
-      <div class="card"><h2>Selected idea</h2><div id="idea-content"></div></div>
-      <div class="card"><h2>Candidate ranking</h2><div id="candidates"></div></div>
+      <div class="card"><h2>最终选定方案</h2><div id="idea-content"></div></div>
+      <div class="card"><h2>候选方案排名</h2><div id="candidates"></div></div>
     </div>
-    <div class="heading"><h2>Retrieved papers</h2><p id="source" class="muted source"></p></div>
+    <div class="heading"><h2>检索到的文献</h2><p id="source" class="muted source"></p></div>
     <div id="query-rounds"></div>
-    <div id="paper-list" class="papers"><p class="muted">Start a run to retrieve literature.</p></div>
+    <div id="paper-list" class="papers"><p class="muted">启动一次运行后，这里将展示检索到的文献。</p></div>
   </section>
   <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0" hidden>
-    <div class="heading"><h2>Experiment evolution</h2><p id="champion" class="source muted"></p></div>
+    <div class="heading"><h2>四阶段实验进化树</h2><p id="champion" class="source muted"></p></div>
     <div id="stage-tree" class="stage-grid"></div>
     <div class="split">
       <div class="card">
@@ -406,18 +406,18 @@ article p { white-space: pre-line; }
     </div>
   </section>
   <section id="paper" class="stack" role="tabpanel" aria-labelledby="paper-tab" tabindex="0" hidden>
-    <div class="heading"><h2>Final manuscript</h2><div id="downloads" class="controls"></div></div>
+    <div class="heading"><h2>最终论文全文</h2><div id="downloads" class="controls"></div></div>
     <p id="pdf-status" class="muted"></p>
     <div id="figures" class="papers"></div>
     <article id="manuscript" class="card"></article>
   </section>
   <section id="review-panel" class="stack" role="tabpanel" aria-labelledby="review-tab" tabindex="0" hidden>
-    <div class="card"><h2>Review scores</h2><div id="review-scores"></div></div>
+    <div class="card"><h2>审稿评分对比</h2><div id="review-scores"></div></div>
     <div class="split">
-      <div class="card"><h3>Initial review</h3><div id="review-v1"></div></div>
-      <div class="card"><h3>Independent re-review</h3><div id="review-v2"></div></div>
+      <div class="card"><h3>三视角初审与元审稿</h3><div id="review-v1"></div></div>
+      <div class="card"><h3>修订后独立复审</h3><div id="review-v2"></div></div>
     </div>
-    <div class="card"><h3>Revision diff</h3><div id="revision"></div></div>
+    <div class="card"><h3>修订前后差异 (Diff)</h3><div id="revision"></div></div>
   </section>
 </main>
 <script>
@@ -519,9 +519,9 @@ function collapsible(label, content) {
 }
 
 function showPapers(papers, search) {
-  const sources = {arxiv: "Live arXiv search", file: "Imported literature", offline_fixture: "Offline literature fixture"};
-  const label = search ? sources[search.source] || "Literature source" : "";
-  byId("source").textContent = label ? label + " · " + papers.length + " papers" : "";
+  const sources = {arxiv: "实时 arXiv 检索", file: "本地导入文献", offline_fixture: "离线示例文献"};
+  const label = search ? sources[search.source] || "文献来源" : "";
+  byId("source").textContent = label ? label + " · 共 " + papers.length + " 篇" : "";
   const list = byId("paper-list");
   list.replaceChildren();
   for (const paper of papers) {
@@ -536,17 +536,17 @@ function showPapers(papers, search) {
     }
     const metadata = [paper.year, ...(paper.authors ?? []), paper.cite_key].filter(Boolean);
     card.append(heading, node("small", metadata.join(" · ")));
-    if (paper.abstract) card.append(collapsible("Abstract", node("p", paper.abstract)));
+    if (paper.abstract) card.append(collapsible("展开摘要", node("p", paper.abstract)));
     list.append(card);
   }
-  if (!papers.length) list.append(message("Retrieved papers will appear here."));
+  if (!papers.length) list.append(message("检索到的文献将显示在这里。"));
 }
 
 const stageNames = {
-  initial_impl: "2.1 Initial implementation",
-  baseline_tuning: "2.2 Baseline tuning",
-  creative_research: "2.3 Creative research",
-  ablation_and_plotting: "2.4 Ablation and plotting"
+  initial_impl: "2.1 初始基线实现",
+  baseline_tuning: "2.2 基线调优搜索",
+  creative_research: "2.3 核心创新进化",
+  ablation_and_plotting: "2.4 消融实验与出图"
 };
 
 function showNode(data) {
@@ -554,7 +554,7 @@ function showNode(data) {
   const nodes = data.tree.nodes ?? [];
   const champion = data.tree.champion?.node_id ?? data.tree.champion;
   if (!nodes.some(item => item.node_id === activeNode)) activeNode = champion ?? nodes.at(-1)?.node_id;
-  byId("champion").textContent = champion ? "Selected experiment " + champion : "";
+  byId("champion").textContent = champion ? "最终胜出实验节点：" + champion : "";
   const stages = data.tree.stages ?? (nodes.length ? [{id: "legacy", stage_best_node: champion}] : []);
   function branch(group, parent) {
     const list = node("ul", undefined, "branch");
@@ -579,23 +579,23 @@ function showNode(data) {
   }
   byId("stage-tree").replaceChildren(...stages.map(stage => {
     const card = node("section", undefined, "card");
-    card.append(node("h3", stageNames[stage.id] ?? "Previous run"));
-    if (stage.seed) card.append(node("p", "Seed " + stage.seed, "muted"));
-    if (stage.stage_best_node) card.append(node("p", "Winner " + stage.stage_best_node, "muted"));
+    card.append(node("h3", stageNames[stage.id] ?? "历史运行"));
+    if (stage.seed) card.append(node("p", "父种子：" + stage.seed, "muted"));
+    if (stage.stage_best_node) card.append(node("p", "本阶段胜出：" + stage.stage_best_node, "muted"));
     card.append(branch(nodes.filter(item => (item.stage ?? "legacy") === stage.id)));
     return card;
   }));
   const selected = nodes.find(item => item.node_id === activeNode);
   if (!selected) {
-    detail.replaceChildren(message("Code and metrics appear after execution."));
+    detail.replaceChildren(message("实验运行完成后将在这里展示代码与指标。"));
     return;
   }
   const {node_id, code_path, code_diff, ...metadata} = selected;
-  detail.replaceChildren(node("h3", node_id), record(metadata));
+  detail.replaceChildren(node("h3", "节点详情：" + node_id), record(metadata));
   if (code_path in data.scripts) {
-    detail.append(collapsible("Python source", node("pre", data.scripts[code_path])));
+    detail.append(collapsible("查看 Python 源码", node("pre", data.scripts[code_path])));
   }
-  if (code_diff) detail.append(collapsible("Code diff", diffBlock(code_diff)));
+  if (code_diff) detail.append(collapsible("查看代码差异 (Diff)", diffBlock(code_diff)));
 }
 
 function imageFigure(filename, runUrl, caption) {
@@ -615,17 +615,17 @@ function imageFigure(filename, runUrl, caption) {
 
 function showResults(data, runUrl) {
   const results = byId("results");
-  results.replaceChildren(node("h3", "Selected results"));
-  if (!data.results) results.append(message("Result tables will appear here."));
+  results.replaceChildren(node("h3", "最终获选实验结果"));
+  if (!data.results) results.append(message("实验结果表将显示在这里。"));
   else {
     const {primary_metric, main_table, ablation_table, failure_analysis} = data.results;
     results.append(record({primary_metric}));
-    for (const [label, rows] of [["Baseline comparison", main_table], ["Ablations", ablation_table]]) {
+    for (const [label, rows] of [["主对比实验结果", main_table], ["消融实验结果", ablation_table]]) {
       if (!rows?.length) continue;
       const keys = [...new Set(rows.flatMap(Object.keys))];
       results.append(node("h3", label), table(keys.map(pretty), rows.map(row => keys.map(key => row[key]))));
     }
-    if (failure_analysis) results.append(collapsible("Failure analysis", record(failure_analysis)));
+    if (failure_analysis) results.append(collapsible("失败分析", record(failure_analysis)));
   }
   byId("figures").replaceChildren(...data.figures.map(filename => {
     const card = node("div", undefined, "card");
@@ -640,13 +640,13 @@ function markdownCells(line) {
 
 function showPaper(data, runUrl) {
   byId("downloads").replaceChildren(...data.downloads.map(filename => {
-    const link = node("a", filename);
+    const link = node("a", "下载 " + filename);
     link.href = runUrl + "/download/" + filename;
     return link;
   }));
   const article = byId("manuscript");
   article.replaceChildren();
-  if (!data.paper) article.append(message("The final paper will appear here."));
+  if (!data.paper) article.append(message("最终论文全文将显示在这里。"));
   else {
     for (const block of data.paper.trim().split(/\n\s*\n/)) {
       const heading = block.match(/^(#{1,6}) (.+)$/);
@@ -660,34 +660,37 @@ function showPaper(data, runUrl) {
       } else article.append(node("p", block));
     }
   }
-  byId("pdf-status").textContent = data.pdf_status ? "PDF " + pretty(data.pdf_status.status) : "";
+  const pdfLabels = {compiled: "已编译 PDF", disabled: "未开启 PDF 编译", failed: "PDF 编译失败", tool_unavailable: "缺少 LaTeX 编译工具"};
+  byId("pdf-status").textContent = data.pdf_status ? "PDF 状态：" + (pdfLabels[data.pdf_status.status] || data.pdf_status.status) : "";
 }
 
 function showReview(data) {
   const {review_v1, review_v2, revision} = data;
-  byId("review-v1").replaceChildren(review_v1 ? record(review_v1) : message("Initial review pending."));
-  byId("review-v2").replaceChildren(review_v2 ? record(review_v2) : message("Re-review pending."));
+  byId("review-v1").replaceChildren(review_v1 ? record(review_v1) : message("等待初审结果…"));
+  byId("review-v2").replaceChildren(review_v2 ? record(review_v2) : message("等待独立复审结果…"));
   const dimensions = Object.keys(review_v1?.scores ?? {});
   byId("review-scores").replaceChildren(dimensions.length ? table(
-    ["Dimension", "Initial", "Re-review"],
-    dimensions.map(key => [key, review_v1.scores[key], review_v2?.scores?.[key] ?? "Pending"])
-  ) : message("Review scores pending."));
+    ["评分维度", "初审均分", "复审分数"],
+    dimensions.map(key => [key, review_v1.scores[key], review_v2?.scores?.[key] ?? "待生成"])
+  ) : message("等待审稿评分…"));
   byId("revision").replaceChildren(revision?.diff ? diffBlock(revision.diff) :
-    message(revision ? "No text changes." : "Revision pending."));
+    message(revision ? "本轮无正文修改。" : "等待修订记录…"));
 }
+
+const statusLabels = {starting: "启动中", running: "运行中", complete: "已完成", failed: "失败"};
 
 function render(data, path) {
   const {summary, papers, search, idea} = data;
-  const statusText = [summary.topic || data.id, pretty(summary.status || "starting"), summary.stage, summary.error];
-  byId("status").textContent = statusText.filter(Boolean).join(" ? ");
+  const statusText = [summary.topic || data.id, statusLabels[summary.status] || summary.status || "启动中", summary.stage, summary.error];
+  byId("status").textContent = statusText.filter(Boolean).join(" · ");
   byId("status").dataset.state = summary.status;
   showPapers(papers, search);
   const {candidates, ...selected} = idea ?? {};
-  byId("idea-content").replaceChildren(idea ? record(selected) : message("Selected idea pending."));
+  byId("idea-content").replaceChildren(idea ? record(selected) : message("等待生成选定方案…"));
   byId("candidates").replaceChildren(...(candidates ?? []).map(item =>
     collapsible(item.title, record(item))));
   byId("query-rounds").replaceChildren(...(search?.rounds?.length ? [
-    collapsible("Search rounds", record({rounds: search.rounds}))
+    collapsible("查看文献检索轮次", record({rounds: search.rounds}))
   ] : []));
   showNode(data);
   showResults(data, path);
@@ -703,9 +706,9 @@ async function refresh(force = false) {
     if (!runs.some(item => item.id === activeRun)) activeRun = runs[0]?.id ?? "";
     const options = runs.map(item => new Option(item.topic || item.id, item.id));
     const history = byId("history");
-    history.replaceChildren(...(options.length ? options : [new Option("No runs yet", "")]));
+    history.replaceChildren(...(options.length ? options : [new Option("暂无运行记录", "")]));
     if (!activeRun) {
-      byId("status").textContent = "No research runs yet.";
+      byId("status").textContent = "暂无科研运行记录，请在上方输入主题开始生成。";
       return;
     }
     history.value = activeRun;

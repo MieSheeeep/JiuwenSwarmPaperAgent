@@ -52,7 +52,7 @@ def test_console_displays_research_and_serves_figure(tmp_path):
     with console(tmp_path) as (opener, base):
         with opener.open(base + "/", timeout=5) as response:
             page = response.read().decode("utf-8")
-            assert "Research Console" in page
+            assert "科研控制台" in page
             for panel in ("ideation", "experiments", "paper", "review-panel"):
                 assert f'aria-controls="{panel}"' in page
         with opener.open(base + "/api/runs", timeout=5) as response:
