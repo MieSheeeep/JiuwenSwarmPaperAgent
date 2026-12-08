@@ -15,6 +15,11 @@ ATOM = {"a": "http://www.w3.org/2005/Atom"}
 ID_PATTERN = re.compile(r"(?P<base>\d{4}\.\d{4,5}|[a-z][a-z\d.-]*/\d{7})(?:v[1-9]\d*)?")
 KEY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 TERM_PATTERN = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
+SEARCH_STOPWORDS = set(
+    "a about all an and are as at by for from how in is not of on or the this to using with".split()
+)
+PDF_MAX_BYTES = 25 * 1024 * 1024
+EXCERPT_LIMIT = 3500
 FIXTURE = Path(__file__).with_name("offline_papers.json")
 _request_lock = Lock()
 _next_request = 0.0
@@ -104,30 +109,54 @@ def parse_atom(xml):
     return _unique(records)
 
 
-def arxiv_query(queries):
-    """Compile concept groups to conjunctive clauses in one ranked search."""
+def _keyword_groups(queries):
     if not isinstance(queries, list) or not 2 <= len(queries) <= 3:
         raise ValueError("Expected two or three literature search queries")
-    clauses = []
+    groups = []
     for query in queries:
         if not isinstance(query, str) or not 1 <= len(query) <= 240:
             raise ValueError("Each literature query must be a short concept group")
-        concepts = [" ".join(TERM_PATTERN.findall(term)) for term in re.split(r"[,，]", query)]
-        concepts = list(dict.fromkeys(term.casefold() for term in concepts if term))
-        if not concepts:
-            raise ValueError("A literature query contains no search terms")
-        clause = " AND ".join(f'all:"{concept}"' for concept in concepts)
-        clauses.append(f"({clause})" if len(concepts) > 1 else clause)
-    if len(set(clauses)) != len(clauses):
-        raise ValueError("Literature search queries must be distinct")
-    return " OR ".join(clauses)
+        words = re.findall(r"[^\W_]+", query.casefold())
+        keywords = tuple(dict.fromkeys(word for word in words if word not in SEARCH_STOPWORDS))
+        if keywords:
+            groups.append(keywords)
+    if not groups:
+        raise ValueError("Literature queries contain no search terms")
+    return groups
 
 
-def search_arxiv(queries, *, limit=10, timeout=20, allow_empty=False):
-    """Fetch a ranked batch from the legacy arXiv API, with no synthetic fallback."""
+def _expression(groups, width):
+    clauses = []
+    for group in groups:
+        terms = [f"all:{word}" for word in group[:width]]
+        clauses.append(f"({' AND '.join(terms)})" if len(terms) > 1 else terms[0])
+    return " OR ".join(dict.fromkeys(clauses))
+
+
+def arxiv_query(queries):
+    """Compile keyword groups to conjunctive clauses in one ranked search."""
+    return _expression(_keyword_groups(queries), 4)
+
+
+def search_arxiv(queries, *, limit=10, timeout=20, allow_empty=False, attempted_queries=None):
+    """Retry empty searches with fewer required terms while preserving real results."""
     if not 8 <= limit <= 12:
         raise ValueError("The literature result limit must be between 8 and 12")
-    params = urlencode({"search_query": arxiv_query(queries), "start": 0,
+    groups = _keyword_groups(queries)
+    individual_terms = [(word,) for group in groups for word in group]
+    expressions = (_expression(groups, 4), _expression(groups, 2), _expression(individual_terms, 1))
+    for expression in dict.fromkeys(expressions):
+        if attempted_queries is not None:
+            attempted_queries.append(expression)
+        if papers := _fetch_arxiv(expression, limit, timeout):
+            return papers[:limit]
+    if not allow_empty:
+        raise RuntimeError("arXiv returned no papers after broadening the search queries")
+    return []
+
+
+def _fetch_arxiv(expression, limit, timeout):
+    params = urlencode({"search_query": expression, "start": 0,
                         "max_results": limit * 2, "sortBy": "relevance", "sortOrder": "descending"})
     request = Request(f"{ARXIV_API}?{params}", headers={
         "User-Agent": "JiuwenSwarmAgent/2.0 (research literature search)",
@@ -146,9 +175,62 @@ def search_arxiv(queries, *, limit=10, timeout=20, allow_empty=False):
         papers = parse_atom(xml)
     except OSError as exc:
         raise RuntimeError(f"arXiv Atom request failed at {ARXIV_API}: {exc}") from exc
-    if not papers and not allow_empty:
-        raise RuntimeError("arXiv returned no papers for the search queries")
-    return papers[:limit]
+    return papers
+
+
+def _take_excerpt(page_texts):
+    chunks, length = [], 0
+    for text in page_texts:
+        if text := _text(text):
+            chunks.append(text)
+            length += len(text) + 1
+            if length >= EXCERPT_LIMIT:
+                break
+    return " ".join(chunks)[:EXCERPT_LIMIT]
+
+
+def _pdf_excerpt(path):
+    try:
+        import fitz
+
+        with fitz.open(path) as document:
+            excerpt = _take_excerpt(page.get_text(sort=True) for page in document)
+        if excerpt:
+            return excerpt
+    except Exception:
+        # Optional PDF parsers can fail on imports or on individual documents.
+        pass
+
+    from pypdf import PdfReader
+
+    with path.open("rb") as stream:
+        return _take_excerpt(page.extract_text() for page in PdfReader(stream).pages)
+
+
+def enrich_arxiv_papers(papers, pdf_dir, *, timeout=20):
+    """Download the three highest-ranked PDFs and attach any extractable text."""
+    for paper in papers:
+        paper["reading_scope"] = "abstract"
+    for paper in papers[:3]:
+        identifier = _arxiv_id(paper["arxiv_id"])
+        path = pdf_dir / f"{identifier.replace('/', '_')}.pdf"
+        request = Request(f"https://arxiv.org/pdf/{identifier}.pdf", headers={
+            "User-Agent": "JiuwenSwarmAgent/2.0 (research literature search)",
+            "Accept": "application/pdf",
+        })
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                data = response.read(PDF_MAX_BYTES + 1)
+            if not data.startswith(b"%PDF-") or len(data) > PDF_MAX_BYTES:
+                continue
+            pdf_dir.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            excerpt = _pdf_excerpt(path)
+        except Exception:
+            # A PDF is supplementary evidence. Keep the abstract on download or parser failure.
+            continue
+        if excerpt:
+            paper.update(full_text_excerpt=excerpt, reading_scope="full_text_excerpt")
 
 
 def _json_records(path):

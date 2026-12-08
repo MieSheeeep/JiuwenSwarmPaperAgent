@@ -15,6 +15,9 @@ class Config:
     compile_pdf: bool = False
     live_arxiv: bool = False
     literature_file: Path | None = None
+    vision_model_name: str = ""
+    vision_api_key: str = ""
+    vision_api_base_url: str = ""
 
     def __post_init__(self):
         if self.mode not in {"offline", "live"} or self.timeout < 1:
@@ -32,4 +35,7 @@ class Config:
         default_model = "deepseek-chat" if deepseek else ""
         return cls(api_key=api_key or deepseek_key or openai_key or "",
                    api_base_url=os.getenv("API_BASE_URL") or default_url,
-                   model_name=os.getenv("MODEL_NAME") or default_model, **kwargs)
+                   model_name=os.getenv("MODEL_NAME") or default_model,
+                   vision_model_name=(os.getenv("VISION_MODEL_NAME") or "").strip(),
+                   vision_api_key=os.getenv("VISION_API_KEY") or "",
+                   vision_api_base_url=os.getenv("VISION_API_BASE_URL") or "", **kwargs)

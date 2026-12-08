@@ -70,7 +70,7 @@ def test_arxiv_search_requests_ranked_atom_and_limits_unique_results(monkeypatch
         "https", "export.arxiv.org", "/api/query", 7)
     parameters = parse_qs(parts.query)
     assert parameters["search_query"] == [
-        '(all:"model selection" AND all:"variance") OR all:"benchmark variance"']
+        '(all:model AND all:selection AND all:variance) OR (all:benchmark AND all:variance)']
     assert parameters["sortBy"] == ["relevance"]
     assert len(papers) == 10 and papers[-1]["title"] == "Article 9"
 
@@ -101,3 +101,70 @@ def test_injected_metadata_preserves_citation_keys_and_records_provenance(tmp_pa
     search = json.loads((tmp_path / "literature/search.json").read_text(encoding="utf-8"))
     assert search["source"] == "file" and search["paper_count"] == 1
     assert "@misc{fixture_estimation," in (tmp_path / "references.bib").read_text(encoding="utf-8")
+
+
+def test_multiword_search_broadens_after_zero_results(monkeypatch):
+    expressions = []
+
+    def opener(request, *, timeout):
+        expression = parse_qs(urlsplit(request.full_url).query)["search_query"][0]
+        expressions.append(expression)
+        if len(expressions) == 1 or '"' in expression:
+            return BytesIO(feed())
+        return BytesIO(feed(entry("2401.00001", "Context compression")))
+
+    monkeypatch.setattr(literature, "urlopen", opener)
+    monkeypatch.setattr(literature, "sleep", lambda delay: None)
+    papers = literature.search_arxiv([
+        "adaptive context compression long-horizon llm agents",
+        "the benchmarks for language agents",
+    ])
+
+    assert papers[0]["title"] == "Context compression"
+    assert expressions[0] == (
+        "(all:adaptive AND all:context AND all:compression AND all:long) OR "
+        "(all:benchmarks AND all:language AND all:agents)"
+    )
+    assert expressions[1].count(" AND ") < expressions[0].count(" AND ")
+
+
+def test_live_ideation_exports_pdf_excerpt_and_reflects_on_it(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    pdf_urls = []
+    excerpt = "Methods: paired comparisons under controlled context budgets."
+
+    def opener(request, *, timeout):
+        if urlsplit(request.full_url).path.startswith("/pdf/"):
+            pdf_urls.append(request.full_url)
+            return BytesIO(b"%PDF-test" if len(pdf_urls) == 1 else b"unavailable")
+        return BytesIO(feed(*(entry(f"2401.{i:05d}", f"Evidence {i}") for i in range(4))))
+
+    class Document:
+        def __enter__(self):
+            return [SimpleNamespace(get_text=lambda **kwargs: excerpt)]
+
+        def __exit__(self, *args):
+            pass
+
+    class InspectingLLM(OfflineMockLLM):
+        def complete(self, stage, skill, payload):
+            if stage == "novelty_reflection":
+                assert payload["papers"][0]["full_text_excerpt"] == excerpt
+            return super().complete(stage, skill, payload)
+
+    monkeypatch.setitem(sys.modules, "fitz", SimpleNamespace(open=lambda path: Document()))
+    monkeypatch.setattr(literature, "urlopen", opener)
+    monkeypatch.setattr(literature, "sleep", lambda delay: None)
+
+    IdeationAgent(InspectingLLM(), Skills(tmp_path), tmp_path).run(
+        "Adaptive Context Compression for Long-Horizon LLM Agents", live=True,
+    )
+    papers = json.loads((tmp_path / "literature/papers.json").read_text(encoding="utf-8"))
+    assert len(pdf_urls) == 3 and pdf_urls[0] == "https://arxiv.org/pdf/2401.00000.pdf"
+    assert (tmp_path / "literature/pdfs/2401.00000.pdf").read_bytes() == b"%PDF-test"
+    assert papers[0]["reading_scope"] == "full_text_excerpt"
+    assert papers[0]["full_text_excerpt"] == excerpt
+    assert all(paper["reading_scope"] == "abstract" and "full_text_excerpt" not in paper
+               for paper in papers[1:])

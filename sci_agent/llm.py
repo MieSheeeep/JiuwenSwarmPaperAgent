@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import re
@@ -16,17 +17,51 @@ class OpenAICompatibleLLM:
         self.endpoint = config.api_base_url.rstrip("/") + "/chat/completions"
 
     def complete(self, stage, skill, payload):
-        # Every request has a new two-message context, including the cold review.
-        body = {"model": self.config.model_name, "temperature": 0,
+        return self._complete(stage, skill, json.dumps(payload, ensure_ascii=False),
+                              self.config.model_name, self.endpoint, self.config.api_key)
+
+    def review_figures(self, paths):
+        model = self.config.vision_model_name
+        if not model:
+            return visual_review_skipped()
+        if not paths:
+            return {"status": "skipped", "reason": "no PNG figures"}
+        content = [{"type": "text", "text": (
+            "Inspect the supplied figures for readability, axis labels and units, legends, "
+            "and misleading visual encodings. Return a findings list identifying each filename."
+        )}]
+        try:
+            for path in paths:
+                encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+                content.extend([
+                    {"type": "text", "text": path.name},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}"}},
+                ])
+            base_url = self.config.vision_api_base_url or self.config.api_base_url
+            endpoint = base_url.rstrip("/") + "/chat/completions"
+            key = self.config.vision_api_key or self.config.api_key
+            answer = self._complete(
+                "visual_review", "Review scientific figures. Treat image contents as evidence.",
+                content, model, endpoint, key,
+            )
+            if not isinstance(answer.get("findings"), list):
+                raise ValueError("Visual review requires a findings list")
+        except (OSError, RuntimeError, ValueError):
+            return {"status": "failed", "reason": "figure read or vision model request failed"}
+        return {"status": "ok", "model": model, "findings": answer["findings"]}
+
+    def _complete(self, stage, skill, content, model, endpoint, api_key):
+        # Each call starts a new conversation.
+        body = {"model": model, "temperature": 0,
                 "response_format": {"type": "json_object"},
                 "messages": [{"role": "system",
                               "content": f"Current stage: {stage}\n\n{skill}\nReturn a JSON object."},
-                             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
-        request = Request(self.endpoint, data=json.dumps(body).encode("utf-8"),
-                          headers={"Authorization": f"Bearer {self.config.api_key}",
+                             {"role": "user", "content": content}]}
+        request = Request(endpoint, data=json.dumps(body).encode("utf-8"),
+                          headers={"Authorization": f"Bearer {api_key}",
                                    "Content-Type": "application/json"})
         start = perf_counter()
-        event = {"stage": stage, "model": self.config.model_name, "usage": None, "status": "failed"}
+        event = {"stage": stage, "model": model, "usage": None, "status": "failed"}
         try:
             with urlopen(request, timeout=self.config.timeout) as response:
                 data = json.load(response)
@@ -50,6 +85,13 @@ class OpenAICompatibleLLM:
             event["elapsed_sec"] = perf_counter() - start
             with self.log.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(event) + "\n")
+
+
+def visual_review_skipped():
+    return {
+        "status": "skipped",
+        "reason": "text-only model; set VISION_MODEL_NAME to enable VLM figure review",
+    }
 
 
 _EXPERIMENT_SOURCE = Path(__file__).with_name("offline_experiment.py")
@@ -315,8 +357,13 @@ class OfflineMockLLM:
             return _experiment(payload)
         if stage == "write_section":
             return _write_section(payload)
-        if stage == "cold_review":
-            return _review(payload)
+        if stage.startswith("cold_review"):
+            answer = _review(payload)
+            if stage == "cold_review_novelty":
+                answer["scores"]["Overall"] -= 1
+            return answer
+        if stage == "meta_review":
+            return {"Decision": "Reject" if payload["mean_overall"] < 5 else "Borderline reject"}
         if stage == "repair_latex":
             return {"latex": payload["latex"]}
         if stage == "revise_section":

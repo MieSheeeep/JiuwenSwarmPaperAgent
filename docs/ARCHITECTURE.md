@@ -25,7 +25,9 @@
 
 ## Stage 4 ICLR Review
 
-`ReviewerAgent` 为初审和复审分别发起新请求，输入为当轮稿件、文献、实测结果和图表清单。评分包括 Originality、Quality、Clarity、Significance（1–4），Overall（1–10）和 Confidence（1–5）。每条 Weakness 标明章节、问题和修订建议。写作代理只修订涉及的章节，记录前后 SHA-256、稿件 Diff 和分章 Diff，随后发起独立复审。
+`ReviewerAgent` 在初审发起 methodology、novelty 和 clarity 三个独立请求。每个请求读取稿件、文献、实测结果和图表清单。程序对各维度评分取均值，并按章节及问题去重修订建议。元审稿模型根据初审意见和均分给出裁决，`review/review_v1.json` 保留原始 `panel` 和汇总 `meta`。配置视觉模型的在线运行会额外提交 PNG 图表用于检查标注和可读性。
+
+写作代理按审稿意见修订涉及的章节，记录前后 SHA-256、稿件 Diff 和分章 Diff。复审请求基于修订稿及其证据独立打分，保存为 `review/review_v2.json`。
 
 ## 运行与审计
 

@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import struct
@@ -68,6 +69,19 @@ def verify_run(root):
     assert all(f"## {section}" in markdown for section in SECTIONS)
     reviews = [read(root / "review" / f"review_v{version}.json") for version in (1, 2)]
     assert reviews[0]["scores"]["Overall"] < reviews[1]["scores"]["Overall"]
+    initial = reviews[0]
+    assert [review["perspective"] for review in initial["panel"]] == [
+        "methodology", "novelty", "clarity",
+    ]
+    for dimension, score in initial["scores"].items():
+        assert score == pytest.approx(sum(
+            review["scores"][dimension] for review in initial["panel"]
+        ) / 3)
+    assert initial["meta"]["mean_overall"] == initial["overall"] == initial["scores"]["Overall"]
+    assert initial["meta"]["decision"] == initial["decision"]
+    assert initial["meta"]["weaknesses"] == initial["weaknesses"] == initial["Weaknesses"]
+    assert len(initial["weaknesses"]) == 1
+    assert initial["visual_review"]["status"] == "skipped"
     revision = read(root / "review/revision_diff.json")
     assert revision["diff"] and revision["before_sha256"] != revision["after_sha256"]
     assert revision["changed_sections"] == ["Discussion & Limitations"]
@@ -78,7 +92,7 @@ def test_offline_pipeline_and_review_isolation(tmp_path):
 
     class Instrumented(OfflineMockLLM):
         def complete(self, stage, skill, payload):
-            if stage == "cold_review":
+            if stage.startswith("cold_review"):
                 assert set(payload) == {"paper", "papers", "results", "figures"}
                 assert "writer-only scratchpad" not in payload["paper"]
                 reviews.append(payload["paper"])
@@ -89,7 +103,7 @@ def test_offline_pipeline_and_review_isolation(tmp_path):
     root = tmp_path / "offline"
     summary = ResearchOrchestrator(Config(topic=TOPIC), root, Instrumented()).run()
     assert summary["status"] == "complete" and summary["pdf_status"]["status"] == "disabled"
-    assert len(reviews) == 2 and reviews[0] != reviews[1]
+    assert len(reviews) == 4 and reviews[:3] == [reviews[0]] * 3 and reviews[0] != reviews[3]
     verify_run(root)
 
 
@@ -111,6 +125,8 @@ def test_live_transport_drives_entire_pipeline(monkeypatch, tmp_path):
                                       "usage": {"total_tokens": 42}}).encode())
 
     def arxiv(request, timeout):
+        if "/pdf/" in request.full_url:
+            return io.BytesIO(b"unavailable")
         arxiv_requests.append(request.full_url)
         return io.BytesIO(feed(entry("2401.00001v1", "Test evidence")))
 
@@ -128,8 +144,9 @@ def test_live_transport_drives_entire_pipeline(monkeypatch, tmp_path):
     assert len(events) == len(requests)
     assert all(event["usage"]["total_tokens"] == 42 for event in events)
     assert "test-token" not in str(events)
-    reviews = [payload for stage, payload in requests if stage == "cold_review"]
-    assert len(reviews) == 2
+    reviews = [payload for stage, payload in requests if stage.startswith("cold_review")]
+    assert len(reviews) == 4
+    assert sum(stage == "meta_review" for stage, _ in requests) == 1
     assert all(set(payload) == {"paper", "papers", "results", "figures"} for payload in reviews)
 
 
@@ -139,6 +156,34 @@ def test_cli_requires_a_topic(tmp_path):
                              capture_output=True, text=True, timeout=15)
     assert process.returncode == 2
     assert "required" in process.stderr and "--topic" in process.stderr
+
+
+def test_vision_request_sends_pngs_as_image_content(monkeypatch, tmp_path):
+    image = tmp_path / "comparison.png"
+    png = b"\x89PNG\r\n\x1a\n"
+    image.write_bytes(png)
+    monkeypatch.setenv("VISION_MODEL_NAME", "test-vision")
+    monkeypatch.setenv("VISION_API_BASE_URL", "https://vision.example/v1")
+    monkeypatch.setenv("API_KEY", "test-token")
+    monkeypatch.setenv("MODEL_NAME", "test-text")
+    findings = [{"file": "comparison.png", "issue": "Label the vertical axis."}]
+
+    def provider(request, timeout):
+        body = json.loads(request.data)
+        assert request.full_url == "https://vision.example/v1/chat/completions"
+        assert body["model"] == "test-vision"
+        content = body["messages"][1]["content"]
+        assert content[1] == {"type": "text", "text": "comparison.png"}
+        assert content[2]["type"] == "image_url"
+        prefix, data = content[2]["image_url"]["url"].split(",", 1)
+        assert prefix == "data:image/png;base64" and base64.b64decode(data) == png
+        return io.BytesIO(json.dumps({
+            "choices": [{"message": {"content": json.dumps({"findings": findings})}}],
+        }).encode())
+
+    monkeypatch.setattr(llm, "urlopen", provider)
+    answer = llm.OpenAICompatibleLLM(Config.from_env(), tmp_path).review_figures([image])
+    assert answer == {"status": "ok", "model": "test-vision", "findings": findings}
 
 
 @pytest.mark.parametrize("code,expected", [

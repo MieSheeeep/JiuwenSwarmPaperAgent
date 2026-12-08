@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from .literature import arxiv_query, load_literature, offline_literature, search_arxiv, to_bibtex
+from .literature import (arxiv_query, enrich_arxiv_papers, load_literature,
+                         offline_literature, search_arxiv, to_bibtex)
 from .tree import dump
 
 
@@ -30,8 +31,17 @@ class IdeationAgent:
                 entry["candidate"] = payload["candidate"]["title"]
             rounds.append(entry)
             try:
-                records = (search_arxiv(queries, allow_empty=stage == "novelty_search")
-                           if live else offline_literature(topic))
+                if live:
+                    entry["attempted_queries"] = []
+                    records = search_arxiv(queries, allow_empty=stage == "novelty_search",
+                                           attempted_queries=entry["attempted_queries"])
+                    if stage == "search_terms":
+                        enrich_arxiv_papers(records, self.root / "literature/pdfs")
+                    else:
+                        for record in records:
+                            record["reading_scope"] = "abstract"
+                else:
+                    records = offline_literature(topic)
             except (RuntimeError, ValueError) as exc:
                 entry["error"] = str(exc)
                 export()

@@ -26,6 +26,9 @@ python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon L
 - `--mode live` 调用 OpenAI 兼容 Chat Completions API 和 arXiv Atom API。可设置 `API_BASE_URL`，密钥优先顺序为 `API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。仅配置 DeepSeek 密钥时默认使用 DeepSeek 和 `deepseek-chat`。
 - `--mode offline` 使用随附的真实书目记录和确定性模型替身。实验在 Python 子进程中计算，由主题构建合成排序代理任务。
 - `--live-arxiv` 可为离线流程启用真实检索，`--literature-file` 可用本地 JSON 或 Atom XML 作为文献来源。
+- arXiv 检索按组组合关键词，零命中时自动放宽条件。`literature/search.json` 记录实际尝试的表达式。
+- 真实检索会下载首轮排名前三的 PDF 到 `literature/pdfs/`。可在运行环境中安装 `PyMuPDF` 或 `pypdf`，为构思和新颖性反思提取约 3500 字符。证据范围见 `literature/papers.json` 的 `reading_scope`，下载或抽取失败时使用摘要。
+- 在线运行可设置 `VISION_MODEL_NAME`，让支持图像输入的 OpenAI 兼容模型检查 PNG 图表。可用 `VISION_API_KEY` 和 `VISION_API_BASE_URL` 指定视觉服务，省略时沿用文本服务配置。视觉审查状态和发现写入 `review/review_v1.json` 的 `visual_review`。
 - `--compile-pdf` 使用本地 `pdflatex`、`bibtex` 编译，并在失败时按日志尝试最多两次修复。默认导出 TeX 源文件，状态见 `pdf_status.json`。
 - 用 `--stage-budgets path/to/budgets.json` 覆盖搜索预算，例如 `{"creative_research":{"max_steps":8,"num_drafts":3,"max_debug_depth":2}}`。
 - 每次使用一个新的输出目录。`--timeout` 设置模型请求、实验和单次编译命令的超时秒数。
@@ -40,7 +43,7 @@ python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon L
 | `bfts_tree.json`、`scripts/`、`executions/` | 四阶段、晋级路径、节点代码、Diff 和执行日志 |
 | `results.json`、`figures/` | 获选结果、主对照图、消融图和树搜索图 |
 | `paper.md`、`paper.tex`、`references.bib` | 匿名七章稿件和可追溯引用 |
-| `review/` | 初审、修订 Diff、独立复审 |
+| `review/` | 三视角初审、元审稿、可选视觉审查、修订 Diff 和独立复审 |
 | `llm_calls.jsonl`、`run_summary.json` | 请求状态、在线用量和运行状态 |
 
 详见[架构文档](docs/ARCHITECTURE.md)。
