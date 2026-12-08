@@ -28,6 +28,13 @@ def main():
     commands.add_parser("doctor", help="Check dependencies and live configuration")
     args = parser.parse_args()
     if args.command == "doctor":
+        try:
+            from .jiuwen_bridge import rail_capabilities
+        except (ImportError, OSError):
+            rails = {"jiuwen_rails": False,
+                     "openjiuwen_sdk": importlib.util.find_spec("openjiuwen") is not None}
+        else:
+            rails = rail_capabilities()
         modules = {}
         for name in ("numpy", "scipy", "sklearn", "matplotlib", "pytest"):
             try:
@@ -38,6 +45,7 @@ def main():
                 modules[name] = True
         config = Config.from_env()
         print(json.dumps({"python": sys.executable, "dependencies": modules,
+                          **rails,
                           "offline_ready": sys.version_info >= (3, 11),
                           "live_configured": bool(config.api_key and config.model_name)}, indent=2))
         return 0 if sys.version_info >= (3, 11) else 1

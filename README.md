@@ -35,6 +35,13 @@ python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon L
 
 实验执行器按节点保存工作目录和日志。生成的 Python 使用当前进程的操作系统权限运行，工作目录和凭据剥离提供进程级隔离。
 
+## Jiuwen Rails
+
+`sci_agent` 复用 `upstream_jiuwen_rails/common/` 的上下文选择和版本记忆逻辑。
+有兼容的 openJiuwen SDK 时，调用上游 `AgentRail` 钩子执行审计。图片消息由桥接层直接冻结校验。
+无 SDK 时直接执行纯 Python 逻辑。两种路径均写入 `rail_trace.jsonl`，并在 `llm_calls.jsonl` 附上摘要。
+`python -m sci_agent doctor` 报告 `jiuwen_rails` 和 `openjiuwen_sdk`。
+
 ## 产物
 
 | 路径 | 内容 |

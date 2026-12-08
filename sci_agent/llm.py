@@ -7,6 +7,8 @@ from time import perf_counter
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .jiuwen_bridge import JiuwenRailGuard
+
 
 class OpenAICompatibleLLM:
     def __init__(self, config, run_dir):
@@ -14,6 +16,7 @@ class OpenAICompatibleLLM:
             raise ValueError("Live mode requires a provider API key and MODEL_NAME")
         self.config = config
         self.log = run_dir / "llm_calls.jsonl"
+        self.rail_guard = JiuwenRailGuard(run_dir)
         self.endpoint = config.api_base_url.rstrip("/") + "/chat/completions"
 
     def complete(self, stage, skill, payload):
@@ -57,12 +60,16 @@ class OpenAICompatibleLLM:
                 "messages": [{"role": "system",
                               "content": f"Current stage: {stage}\n\n{skill}\nReturn a JSON object."},
                              {"role": "user", "content": content}]}
-        request = Request(endpoint, data=json.dumps(body).encode("utf-8"),
-                          headers={"Authorization": f"Bearer {api_key}",
-                                   "Content-Type": "application/json"})
         start = perf_counter()
         event = {"stage": stage, "model": model, "usage": None, "status": "failed"}
+        audit = self.rail_guard.begin(stage, body["messages"])
+        request = None
+        data = None
         try:
+            request = Request(endpoint, data=json.dumps(body).encode("utf-8"),
+                              headers={"Authorization": f"Bearer {api_key}",
+                                       "Content-Type": "application/json"})
+            self.rail_guard.verify(audit.summary, json.loads(request.data)["messages"])
             with urlopen(request, timeout=self.config.timeout) as response:
                 data = json.load(response)
             event["usage"] = data.get("usage")
@@ -82,9 +89,17 @@ class OpenAICompatibleLLM:
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError(f"Model API returned an unexpected response at {stage}") from exc
         finally:
-            event["elapsed_sec"] = perf_counter() - start
-            with self.log.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(event) + "\n")
+            try:
+                sent = json.loads(request.data)["messages"] if request is not None else body["messages"]
+                self.rail_guard.finish(audit, sent, event["usage"], data)
+            except Exception:
+                event["status"] = "failed"
+                raise
+            finally:
+                event["rail_guard"] = audit.summary
+                event["elapsed_sec"] = perf_counter() - start
+                with self.log.open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(event) + "\n")
 
 
 def _parse_json_object(raw):
@@ -341,20 +356,28 @@ class OfflineMockLLM:
 
     def __init__(self, run_dir=None):
         self.log = Path(run_dir) / "llm_calls.jsonl" if run_dir is not None else None
+        self.rail_guard = JiuwenRailGuard(run_dir) if self.log is not None else None
 
     def complete(self, stage, skill, payload):
         start = perf_counter()
         status = "failed"
+        answer = None
+        if self.rail_guard is not None:
+            messages = [{"role": "system", "content": skill},
+                        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
+            audit = self.rail_guard.begin(stage, messages)
         try:
             answer = self._answer(stage, payload)
             status = "ok"
             return answer
         finally:
             if self.log is not None:
+                summary = self.rail_guard.finish(audit, messages, response=answer)
                 with self.log.open("a", encoding="utf-8") as stream:
                     stream.write(json.dumps({
                         "stage": stage, "mode": "offline", "status": status,
                         "elapsed_sec": perf_counter() - start,
+                        "rail_guard": summary,
                     }) + "\n")
 
     @staticmethod

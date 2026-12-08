@@ -236,13 +236,30 @@ def _tex(text):
     return "".join(TEX_ESCAPES.get(character, character) for character in text)
 
 
+_LATEX_LITERAL = CITATION.pattern + r"|(?<!\\)(?:\$\$[^$]+\$\$|\$[^$\n]+\$)"
+_INLINE_CODE = r"(?<![\\`])`[^`\n]+`(?!`)"
+_INLINE_BODY = rf"(?:{_LATEX_LITERAL}|{_INLINE_CODE}|[^*$`\n])+?"
+_LATEX_MARKUP = re.compile(
+    rf"(?P<literal>{_LATEX_LITERAL})|(?P<code>{_INLINE_CODE})"
+    rf"|(?<![\\*])\*\*(?!\s)(?P<bold>{_INLINE_BODY})(?<!\s)\*\*(?!\*)"
+    rf"|(?<![\w\\*])\*(?!\s)(?P<emphasis>{_INLINE_BODY})(?<!\s)\*(?![\w*])"
+)
+
+
 def _latex_prose(text):
     fragments = []
     end = 0
-    markup = re.compile(CITATION.pattern + r"|\$\$[^$]+\$\$|\$[^$\n]+\$")
-    for match in markup.finditer(text):
-        markup_text = r"\[" + match[0][2:-2] + r"\]" if match[0].startswith("$$") else match[0]
-        fragments.extend([_tex(text[end:match.start()]), markup_text])
+    for match in _LATEX_MARKUP.finditer(text):
+        fragments.append(_tex(text[end:match.start()]))
+        if match["literal"]:
+            value = match[0]
+            fragments.append(r"\[" + value[2:-2] + r"\]" if value.startswith("$$") else value)
+        elif match["code"] is not None:
+            fragments.append(r"\texttt{" + _tex(match["code"][1:-1]) + "}")
+        else:
+            value = match["bold"] or match["emphasis"]
+            command = r"\textbf{" if match["bold"] else r"\emph{"
+            fragments.append(command + _latex_prose(value) + "}")
         end = match.end()
     fragments.append(_tex(text[end:]))
     return "".join(fragments)

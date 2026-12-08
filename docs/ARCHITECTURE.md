@@ -31,4 +31,9 @@
 
 ## 运行与审计
 
+`JiuwenRailGuard` 在模型调用前后核对消息 SHA-256，复用 `upstream_jiuwen_rails/common/` 的上下文选择和版本记忆。
+有兼容 SDK 时，审计上下文运行 `ContextBudgetRail`、`VersionedMemoryRail`，文本消息还运行 `FrozenMessagesRail`。
+无 SDK 时直接执行纯 Python 逻辑。上下文预算按 UTF-8 字节估算，用于计量，HTTP 消息保持原样。
+`rail_trace.jsonl` 记录前后事件及服务端用量，`llm_calls.jsonl` 的 `rail_guard` 用相同调用 ID 对应。
+
 CLI 和回环地址 Web 控制台共用编排器。`OpenAICompatibleLLM` 每次调用构造新消息并记录模型、状态及服务端用量。`OfflineMockLLM` 用同一接口驱动真实 Python 实验，采用成对合成排序案例和可观测质量分层。这个基准用于重演工作流，复用案例进行选择和评估，因此分数属于探索性结果。节点执行环境剥离模型凭据，文件与网络访问边界由操作系统权限提供。

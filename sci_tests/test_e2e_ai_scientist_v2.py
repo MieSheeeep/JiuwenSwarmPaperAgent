@@ -143,6 +143,13 @@ def test_live_transport_drives_entire_pipeline(monkeypatch, tmp_path):
     events = [json.loads(line) for line in (root / "llm_calls.jsonl").read_text().splitlines()]
     assert len(events) == len(requests)
     assert all(event["usage"]["total_tokens"] == 42 for event in events)
+    traces = [json.loads(line) for line in (root / "rail_trace.jsonl").read_text().splitlines()]
+    assert len(traces) == 2 * len(events)
+    for event, before, after in zip(events, traces[::2], traces[1::2]):
+        assert (before["phase"], after["phase"]) == ("before", "after")
+        assert before["frozen_messages_sha256"] == after["frozen_messages_sha256"]
+        assert after["frozen_messages_verified"] is True
+        assert event["rail_guard"] == {key: value for key, value in after.items() if key != "phase"}
     assert "test-token" not in str(events)
     reviews = [payload for stage, payload in requests if stage.startswith("cold_review")]
     assert len(reviews) == 4
