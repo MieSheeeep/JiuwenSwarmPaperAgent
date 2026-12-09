@@ -3,6 +3,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from difflib import unified_diff
 from pathlib import Path
+from time import sleep
 
 
 def dump(path, data):
@@ -10,7 +11,14 @@ def dump(path, data):
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
                          encoding="utf-8")
-    temporary.replace(path)
+    for attempt in range(5):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            sleep(0.05 * (attempt + 1))
 
 
 def file_hash(path):

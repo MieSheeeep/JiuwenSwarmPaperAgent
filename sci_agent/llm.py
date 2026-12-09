@@ -173,6 +173,95 @@ def _queries(topic):
     return {"queries": groups[:3]}
 
 
+def _breakdown(payload):
+    topic = payload["topic"]
+    lowered = topic.casefold()
+    if "memory" in lowered:
+        axis = "memory_engine"
+    elif "evol" in lowered or "self-" in lowered:
+        axis = "self_evolution"
+    else:
+        axis = "context_engineering"
+    return {
+        "problem": f"Under a fixed budget, how should an agent handle {topic}?",
+        "subquestions": [
+            f"Which signal determines relevance in {topic}?",
+            "How does the choice affect downstream evidence recall?",
+        ],
+        "variables": ["selection budget", "observation quality", "signal fusion rule"],
+        "metric": "mean top-k recall",
+        "constraints": ["offline reproducible benchmark", "fixed token budget"],
+        "risks": ["synthetic proxy may not transfer to real workloads",
+                  "quality labels are observable only in the proxy"],
+        "agent_axis": axis,
+        "agent_link": (
+            f"The study models a {axis.replace('_', ' ')} decision inside an LLM agent loop; "
+            "the selected evidence controls the next context window."),
+        "falsifiable_prediction": (
+            "Quality-aware fusion beats the strongest fixed baseline in mean top-k recall."),
+    }
+
+
+def _literature_review(payload):
+    terms = [term for term in re.findall(r"[a-z][a-z0-9_-]{3,}", payload["topic"].casefold())]
+    reviews = []
+    for paper in payload["papers"]:
+        haystack = (paper.get("title", "") + " " + paper.get("abstract", "")).casefold()
+        hits = sum(1 for term in terms if term in haystack)
+        relevance = 4 if hits >= 3 else 3 if hits >= 1 else 2
+        reviews.append({
+            "cite_key": paper["cite_key"], "relevance": relevance,
+            "use": "compare" if hits >= 1 else "context",
+            "limitation": "Abstract-only metadata; full text not audited offline.",
+        })
+    return {"reviews": reviews}
+
+
+def _method(payload):
+    idea = payload["idea"]
+    return {
+        "steps": [
+            {"name": "read", "operation": "read",
+             "description": "Read primary and auxiliary observations plus the metric contract.",
+             "inputs": ["trial observations", "metric contract"],
+             "outputs": ["normalized observations"]},
+            {"name": "score", "operation": "score",
+             "description": "Estimate observation quality from the auxiliary signal.",
+             "inputs": ["normalized observations"], "outputs": ["quality scores"]},
+            {"name": "fuse", "operation": "fuse",
+             "description": "Blend primary and auxiliary scores with a quality-dependent weight.",
+             "inputs": ["primary scores", "quality scores"], "outputs": ["fused scores"]},
+            {"name": "select", "operation": "select",
+             "description": "Return top-k observations under the fixed budget.",
+             "inputs": ["fused scores", "budget"], "outputs": ["selected observations"]},
+        ],
+        "hyperparameters": {"budget": 8, "quality_weight": 0.5, "top_k": 8},
+        "complexity": "O(n log n) time and O(n) memory for n candidate observations",
+        "baseline_map": {name: name + " implementation" for name in idea["baselines"]},
+        "ablation_map": {name: name + " variant" for name in idea["ablation_plan"]},
+        "predictions": ["quality-aware fusion beats tuned fixed fusion in top-k recall",
+                        "removing the auxiliary signal drops recall"],
+    }
+
+
+def _analysis(payload):
+    stats = payload["stats"]
+    proposed = stats["proposed"]
+    baseline = stats["best_baseline"]
+    gaps = ", ".join(f"{name}={value:.3f}" for name, value in stats["ablation_gaps"].items())
+    return {
+        "findings": [
+            {"claim": "The proposed method improves recall over the strongest baseline.",
+             "evidence": f"proposed {proposed['recall']:.3f} vs baseline {baseline['recall']:.3f}",
+             "implication": "Quality-aware evidence selection adds value under the fixed budget."},
+            {"claim": "Removing the auxiliary signal reduces the observed gain.",
+             "evidence": f"ablation gaps {gaps}",
+             "implication": "The gain is attributable to the auxiliary signal."},
+        ],
+        "caveats": ["synthetic proxy", "offline evaluator", "no domain transfer test"],
+    }
+
+
 def _candidates(payload):
     topic = payload["topic"]
     benchmark = hashlib.sha256(topic.encode("utf-8")).hexdigest()[:12]
@@ -415,6 +504,14 @@ class OfflineMockLLM:
 
     @staticmethod
     def _answer(stage, payload):
+        if stage == "topic_breakdown":
+            return _breakdown(payload)
+        if stage == "literature_review":
+            return _literature_review(payload)
+        if stage == "method_design":
+            return _method(payload)
+        if stage == "analysis":
+            return _analysis(payload)
         if stage == "search_terms":
             return _queries(payload["topic"])
         if stage == "candidate_ideas":

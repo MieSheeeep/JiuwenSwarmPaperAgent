@@ -1,0 +1,58 @@
+{
+  "stats": {
+    "primary_metric": {
+      "name": "mean top-k recall",
+      "direction": "max",
+      "value": 0.705,
+      "benchmark": "paired-ranking-0c643a7a7af4"
+    },
+    "proposed": {
+      "method": "Proposed",
+      "recall": 0.705,
+      "se": 0.006277,
+      "noisy": 0.617917,
+      "clean": 0.792083
+    },
+    "best_baseline": {
+      "method": "Tuned",
+      "recall": 0.62125,
+      "se": 0.005932
+    },
+    "absolute_gain": 0.08374999999999999,
+    "relative_gain": 0.13480885311871227,
+    "ablation_gaps": {
+      "No aux": 0.09604199999999996,
+      "No gate": 0.08374999999999999
+    },
+    "noise_gap": 0.17416599999999993,
+    "trials": 600,
+    "budget": 8,
+    "recorded_values": [
+      0.08374999999999999,
+      0.09604199999999996,
+      0.13480885311871227,
+      0.17416599999999993,
+      0.62125,
+      0.705
+    ]
+  },
+  "findings": [
+    {
+      "claim": "The proposed method improves recall over the strongest baseline.",
+      "evidence": "proposed 0.705 vs baseline 0.621",
+      "implication": "Quality-aware evidence selection adds value under the fixed budget."
+    },
+    {
+      "claim": "Removing the auxiliary signal reduces the observed gain.",
+      "evidence": "ablation gaps No aux=0.096, No gate=0.084",
+      "implication": "The gain is attributable to the auxiliary signal."
+    }
+  ],
+  "caveats": [
+    "synthetic proxy",
+    "offline evaluator",
+    "no domain transfer test"
+  ],
+  "linked_llm": true,
+  "source": "llm_analysis_over_recorded_stats"
+}

@@ -10,6 +10,7 @@ from .tree import dump
 
 
 DIMENSIONS = ("Interestingness", "Feasibility", "Novelty")
+AGENT_AXES = ("context_engineering", "memory_engine", "self_evolution")
 
 
 class IdeationAgent:
@@ -24,7 +25,12 @@ class IdeationAgent:
     def run(self, topic, *, live=False, literature_file=None):
         skill = self.skills.load("ideation", "ideation_and_novelty")
         source = "file" if literature_file is not None else ("arxiv" if live else "offline_fixture")
-        context = {"topic": topic, "source": source}
+        breakdown = self._validate_breakdown(
+            self.llm.complete("topic_breakdown", skill,
+                              {"topic": topic, "agent_axes": list(AGENT_AXES)}),
+            topic)
+        dump(self.root / "topic_breakdown.json", breakdown)
+        context = {"topic": topic, "source": source, "breakdown": breakdown}
         rounds = []
         papers = {}
 
@@ -119,9 +125,32 @@ class IdeationAgent:
             raise ValueError(
                 f"Top candidate total score {top_score} is below the admission threshold "
                 f"{self.min_total_score}")
-        idea = {**candidates[0], "topic": topic, "literature_source": source, "candidates": candidates}
+        idea = {**candidates[0], "topic": topic, "literature_source": source,
+                "candidates": candidates, "topic_breakdown": breakdown,
+                "agent_axis": breakdown["agent_axis"], "agent_link": breakdown["agent_link"]}
         dump(self.root / "idea.json", idea)
         return records, idea
+
+    def _validate_breakdown(self, breakdown, topic):
+        required = ("problem", "agent_axis", "agent_link", "subquestions", "variables",
+                    "metric", "constraints", "risks", "falsifiable_prediction")
+        if not isinstance(breakdown, dict):
+            raise ValueError("Topic breakdown must be a JSON object")
+        missing = [key for key in required if key not in breakdown]
+        if missing:
+            raise ValueError("Topic breakdown missing: " + ", ".join(missing))
+        axis = str(breakdown["agent_axis"]).strip()
+        if axis not in AGENT_AXES:
+            raise ValueError("agent_axis must be one of " + ", ".join(AGENT_AXES))
+        for key in ("problem", "agent_link", "metric", "falsifiable_prediction"):
+            if not isinstance(breakdown[key], str) or not breakdown[key].strip():
+                raise ValueError(f"Topic breakdown {key} must be nonempty text")
+        for key in ("subquestions", "variables", "constraints", "risks"):
+            value = breakdown[key]
+            if (not isinstance(value, list) or not value
+                    or any(not isinstance(item, str) or not item.strip() for item in value)):
+                raise ValueError(f"Topic breakdown {key} must be a nonempty list of text")
+        return {**breakdown, "topic": topic}
 
 
 def _normalize_scores(raw):

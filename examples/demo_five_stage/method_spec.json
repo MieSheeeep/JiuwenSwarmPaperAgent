@@ -1,0 +1,70 @@
+{
+  "steps": [
+    {
+      "name": "read",
+      "operation": "read",
+      "description": "Read primary and auxiliary observations plus the metric contract.",
+      "inputs": [
+        "trial observations",
+        "metric contract"
+      ],
+      "outputs": [
+        "normalized observations"
+      ]
+    },
+    {
+      "name": "score",
+      "operation": "score",
+      "description": "Estimate observation quality from the auxiliary signal.",
+      "inputs": [
+        "normalized observations"
+      ],
+      "outputs": [
+        "quality scores"
+      ]
+    },
+    {
+      "name": "fuse",
+      "operation": "fuse",
+      "description": "Blend primary and auxiliary scores with a quality-dependent weight.",
+      "inputs": [
+        "primary scores",
+        "quality scores"
+      ],
+      "outputs": [
+        "fused scores"
+      ]
+    },
+    {
+      "name": "select",
+      "operation": "select",
+      "description": "Return top-k observations under the fixed budget.",
+      "inputs": [
+        "fused scores",
+        "budget"
+      ],
+      "outputs": [
+        "selected observations"
+      ]
+    }
+  ],
+  "hyperparameters": {
+    "budget": 8,
+    "quality_weight": 0.5,
+    "top_k": 8
+  },
+  "complexity": "O(n log n) time and O(n) memory for n candidate observations",
+  "baseline_map": {
+    "Uniform selection": "Uniform selection implementation",
+    "Primary-signal ranking": "Primary-signal ranking implementation",
+    "Protocol-tuned fixed fusion": "Protocol-tuned fixed fusion implementation"
+  },
+  "ablation_map": {
+    "Remove the auxiliary signal": "Remove the auxiliary signal variant",
+    "Replace adaptation with the tuned fixed weight": "Replace adaptation with the tuned fixed weight variant"
+  },
+  "predictions": [
+    "quality-aware fusion beats tuned fixed fusion in top-k recall",
+    "removing the auxiliary signal drops recall"
+  ]
+}

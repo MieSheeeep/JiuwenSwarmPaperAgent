@@ -1,0 +1,336 @@
+{
+  "champion": "n010",
+  "stages": [
+    {
+      "id": "initial_impl",
+      "seed": null,
+      "budget": {
+        "max_steps": 5,
+        "num_drafts": 1,
+        "max_debug_depth": 2
+      },
+      "status": "complete",
+      "reason": "working_prototype",
+      "stage_best_node": "n002"
+    },
+    {
+      "id": "baseline_tuning",
+      "seed": "n002",
+      "budget": {
+        "max_steps": 3,
+        "num_drafts": 2,
+        "max_debug_depth": 2
+      },
+      "status": "complete",
+      "reason": "budget_exhausted",
+      "stage_best_node": "n003"
+    },
+    {
+      "id": "creative_research",
+      "seed": "n003",
+      "budget": {
+        "max_steps": 4,
+        "num_drafts": 2,
+        "max_debug_depth": 2
+      },
+      "status": "complete",
+      "reason": "budget_exhausted",
+      "stage_best_node": "n007"
+    },
+    {
+      "id": "ablation_and_plotting",
+      "seed": "n007",
+      "budget": {
+        "max_steps": 3,
+        "num_drafts": 1,
+        "max_debug_depth": 2
+      },
+      "status": "complete",
+      "reason": "stop_stage",
+      "stage_best_node": "n010"
+    }
+  ],
+  "stage_winners": {
+    "initial_impl": "n002",
+    "baseline_tuning": "n003",
+    "creative_research": "n007",
+    "ablation_and_plotting": "n010"
+  },
+  "best_path": [
+    "n001",
+    "n002",
+    "n003",
+    "n007",
+    "n010"
+  ],
+  "nodes": [
+    {
+      "node_id": "n001",
+      "stage": "initial_impl",
+      "action": "draft",
+      "parent_id": null,
+      "code_path": "scripts/exp_n001.py",
+      "rationale": "",
+      "debug_depth": 0,
+      "code_sha256": "e15f7a68a840d92c64d03b966e0aeaa0c28871f268487d76dae9aaed5f2a380b",
+      "code_diff": "",
+      "attempts": [
+        {
+          "returncode": 1,
+          "runtime_sec": 0.17800939999870025,
+          "stderr_path": "executions/n001/stderr.txt"
+        }
+      ],
+      "status": "buggy",
+      "primary_metric": null,
+      "result_path": null,
+      "figures": []
+    },
+    {
+      "node_id": "n002",
+      "stage": "initial_impl",
+      "action": "debug",
+      "parent_id": "n001",
+      "code_path": "scripts/exp_n002.py",
+      "rationale": "Debug with clean/noisy weights (0.5, 0.5).",
+      "debug_depth": 1,
+      "code_sha256": "a37e1c71e79a192e756bb603d158370a6d9e6123dc9d8bb270587769d29f261a",
+      "code_diff": "--- scripts/exp_n001.py\n+++ scripts/exp_n002.py\n@@ -1 +1,202 @@\n-raise RuntimeError('Missing auxiliary scale configuration')\n+\"\"\"Reproducible proxy benchmark used by the offline rehearsal backend.\"\"\"\n+\n+import hashlib\n+import json\n+import random\n+import re\n+import statistics\n+import struct\n+import zlib\n+from pathlib import Path\n+\n+\n+TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n+STAGE = 'initial_impl'\n+WEIGHTS = (0.5, 0.5)\n+BASELINE_WEIGHT = 0.5\n+TRIALS = 600\n+\n+\n+def benchmark(topic):\n+    \"\"\"Generate new ranking instances conditioned on topic and observation quality.\"\"\"\n+    topic_hash = hashlib.sha256(topic.encode(\"utf-8\")).hexdigest()\n+    concepts = list(dict.fromkeys(re.findall(r\"[^\\W_]+\", topic.casefold()))) or [topic]\n+    budget = min(8, max(3, len(concepts)))\n+    rng = random.Random(int(topic_hash[:16], 16))\n+    cases = []\n+    for index in range(TRIALS):\n+        noisy = index % 2 == 0\n+        query_topic = concepts[(index // 2) % len(concepts)]\n+        candidates = []\n+        for j in range(6 * budget):\n+            candidate_topic = rng.choice(concepts)\n+            latent = rng.gauss(0, 1) + 0.75 * (candidate_topic == query_topic)\n+            signal = latent + rng.gauss(0, 0.8)\n+            auxiliary = latent + rng.gauss(0, 2.8 if noisy else 0.4)\n+            candidates.append((j, latent, signal, auxiliary))\n+        targets = sorted(candidates, key=lambda row: row[1], reverse=True)[:budget]\n+        cases.append((noisy, candidates, {target[0] for target in targets}))\n+    return cases, budget, concepts, topic_hash\n+\n+\n+def recall(cases, budget, weight):\n+    def rank(candidates, noisy):\n+        if weight is None:\n+            return candidates[:budget]\n+        mix = weight(noisy)\n+        return sorted(candidates, key=lambda row: (1 - mix) * row[2] + mix * row[3],\n+                      reverse=True)[:budget]\n+\n+    scores = [\n+        (noisy, len({row[0] for row in rank(candidates, noisy)} & targets) / budget)\n+        for noisy, candidates, targets in cases\n+    ]\n+    values = [score for _, score in scores]\n+    return {\n+        \"Recall\": round(statistics.mean(values), 6),\n+        \"SE\": round(statistics.stdev(values) / len(values) ** 0.5, 6),\n+        \"Noisy\": round(statistics.mean(score for noisy, score in scores if noisy), 6),\n+        \"Clean\": round(statistics.mean(score for noisy, score in scores if not noisy), 6),\n+    }\n+\n+\n+# Five-by-seven glyphs for the fixed chart labels in the stdlib renderer.\n+_GLYPHS = {\n+    \"H\": \"1111111f111111\", \"J\": \"0702020202120c\", \"K\": \"11121418141211\",\n+    \"W\": \"11111115151b11\", \"V\": \"11111111110a04\", \"Y\": \"11110a04040404\", \"Z\": \"1f01020408101f\",\n+    \"-\": \"0000001f000000\", \"F\": \"1f10101e101010\",\n+    \"A\": \"0e11111f111111\", \"B\": \"1e11111e11111e\", \"C\": \"0f10101010100f\",\n+    \"D\": \"1e11111111111e\", \"E\": \"1f10101e10101f\",\n+    \"G\": \"0f10101711110f\", \"I\": \"1f04040404041f\", \"L\": \"1010101010101f\",\n+    \"M\": \"111b1515111111\", \"N\": \"11191915131311\", \"O\": \"0e11111111110e\",\n+    \"P\": \"1e11111e101010\", \"R\": \"1e11111e141211\", \"S\": \"0f10100e01011e\",\n+    \"T\": \"1f040404040404\", \"U\": \"1111111111110e\", \"X\": \"11110a040a1111\",\n+    \"0\": \"0e11131519110e\", \"1\": \"040c040404040e\", \"2\": \"0e11010204081f\",\n+    \"3\": \"1f01020601011e\", \"4\": \"02060a121f0202\", \"5\": \"1f101e0101011e\",\n+    \"6\": \"0608101e11110e\", \"7\": \"1f010204080808\", \"8\": \"0e11110e11110e\",\n+    \"9\": \"0e11110f01020c\", \".\": \"00000000000c0c\",\n+}\n+\n+\n+class Canvas:\n+    def __init__(self, width, height):\n+        self.width, self.height = width, height\n+        self.pixels = [bytearray(b\"\\xf4\\xf7\\xf9\" * width) for _ in range(height)]\n+\n+    def rectangle(self, x, y, width, height, color):\n+        for line in self.pixels[y:y + height]:\n+            line[x * 3:(x + width) * 3] = color * width\n+\n+    def label(self, x, y, text, scale):\n+        for index, character in enumerate(text.upper()):\n+            glyph = bytes.fromhex(_GLYPHS.get(character, \"00000000000000\"))\n+            for dy, mask in enumerate(glyph):\n+                for dx in range(5):\n+                    if mask & (16 >> dx):\n+                        self.rectangle(x + (6 * index + dx) * scale, y + dy * scale,\n+                                       scale, scale, b\"\\x16\\x2d\\x3d\")\n+\n+    def save(self, path):\n+        def chunk(name, data):\n+            return struct.pack(\">I\", len(data)) + name + data + struct.pack(\">I\", zlib.crc32(name + data))\n+\n+        path.write_bytes(\n+            b\"\\x89PNG\\r\\n\\x1a\\n\"\n+            + chunk(b\"IHDR\", struct.pack(\">2I5B\", self.width, self.height, 8, 2, 0, 0, 0))\n+            + chunk(b\"pHYs\", struct.pack(\">IIB\", 11811, 11811, 1))\n+            + chunk(b\"IDAT\", zlib.compress(b\"\".join(b\"\\x00\" + row for row in self.pixels)))\n+            + chunk(b\"IEND\", b\"\")\n+        )\n+\n+\n+def stdlib_plot(path, title, rows):\n+    chart = Canvas(1440, 720)\n+    chart.label(72, 51, title, 8)\n+    left, span = 340, 945\n+    for tick in range(6):\n+        x = left + span * tick // 5\n+        chart.rectangle(x, 160, 2, 431, b\"\\xcb\\xd5\\xe1\")\n+        chart.label(x - 16, 624, f\"{tick / 5:.1f}\", 4)\n+    for index, row in enumerate(rows):\n+        y = 185 + index * 100\n+        score = row[\"Recall\"]\n+        chart.label(72, y + 12, row[\"Method\"], 4)\n+        chart.rectangle(left, y, round(span * score), 55,\n+                        b\"\\x0a\\x75\\x6a\" if row[\"Method\"] == \"Proposed\" else b\"\\x4e\\x67\\x91\")\n+        lower, upper = [left + round(span * bound) for bound in (score - row[\"SE\"], score + row[\"SE\"])]\n+        ink = b\"\\x16\\x2d\\x3d\"\n+        chart.rectangle(lower, y + 26, upper - lower + 1, 3, ink)\n+        for x in (lower, upper):\n+            chart.rectangle(x, y + 19, 3, 17, ink)\n+        chart.label(max(upper + 12, left + round(span * score) + 12), y + 18, f\"{score:.3f}\", 4)\n+    chart.label(left, 667, \"RECALL\", 4)\n+    chart.save(path)\n+\n+\n+def plot(path, title, rows):\n+    try:\n+        import matplotlib\n+        matplotlib.use(\"Agg\")\n+        import matplotlib.pyplot as plt\n+    except ImportError:\n+        stdlib_plot(path, title, rows)\n+        return\n+\n+    fig, axis = plt.subplots(figsize=(7.2, 3.4), layout=\"constrained\")\n+    axis.barh([row[\"Method\"] for row in rows], [row[\"Recall\"] for row in rows],\n+              xerr=[row[\"SE\"] for row in rows], capsize=4,\n+              color=[\"#0a756a\" if row[\"Method\"] == \"Proposed\" else \"#4e6791\" for row in rows])\n+    axis.invert_yaxis()\n+    axis.set(xlim=(0, 1), xlabel=\"Mean top-k recall (±1 SE)\", title=title)\n+    axis.grid(axis=\"x\", alpha=0.2)\n+    fig.savefig(path, dpi=300)\n+    plt.close(fig)\n+\n+\n+def main():\n+    cases, budget, concepts, topic_hash = benchmark(TOPIC)\n+\n+    def main_weight(noisy):\n+        return WEIGHTS[int(noisy)]\n+\n+    def fixed(noisy):\n+        return BASELINE_WEIGHT\n+\n+    def row(name, weight):\n+        return {\"Method\": name, **recall(cases, budget, weight)}\n+\n+    proposed = row(\"Proposed\", main_weight)\n+    main_rows = [row(\"Uniform\", None), row(\"Signal\", lambda noisy: 0.0),\n+                 row(\"Tuned\", fixed), proposed]\n+    ablations = [proposed, row(\"No aux\", lambda noisy: 0.0), row(\"No gate\", fixed)]\n+    results = {\n+        \"topic\": TOPIC,\n+        \"protocol\": {\n+            \"kind\": \"synthetic proxy\", \"trials\": TRIALS, \"budget\": budget,\n+            \"candidates_per_trial\": 6 * budget, \"stage\": STAGE, \"query_concepts\": concepts,\n+            \"baseline_weight\": BASELINE_WEIGHT,\n+            \"proposed_auxiliary_weight_clean\": main_weight(False),\n+            \"proposed_auxiliary_weight_noisy\": main_weight(True),\n+            \"scope\": \"Paired exploratory benchmark reused for iteration and selection.\",\n+        },\n+        \"main_table\": main_rows,\n+        \"ablation_table\": ablations,\n+        \"failure_analysis\": {\n+            \"noisy_recall\": proposed[\"Noisy\"], \"clean_recall\": proposed[\"Clean\"],\n+            \"clean_minus_noisy\": round(proposed[\"Clean\"] - proposed[\"Noisy\"], 6),\n+            \"caveat\": \"Quality strata are observable by construction in the simulation.\",\n+        },\n+        \"primary_metric\": {\"name\": \"mean top-k recall\", \"direction\": \"max\", \"value\": proposed[\"Recall\"],\n+                           \"benchmark\": f\"paired-ranking-{topic_hash[:12]}\"},\n+    }\n+    Path(\"results.json\").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding=\"utf-8\")\n+    if STAGE != \"ablation_and_plotting\":\n+        return\n+    figures = Path(\"figures\")\n+    figures.mkdir(exist_ok=True)\n+    plot(figures / \"comparison.png\", \"Main comparison\", main_rows)\n+    plot(figures / \"ablation.png\", \"Ablation\", ablations)\n+\n+\n+if __name__ == \"__main__\":\n+    main()",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.30499479999707546,
+          "stderr_path": "executions/n002/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.596875,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n002/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n003",
+      "stage": "baseline_tuning",
+      "action": "draft",
+      "parent_id": "n002",
+      "code_path": "scripts/exp_n003.py",
+      "rationale": "Draft with clean/noisy weights (0.2, 0.2).",
+      "debug_depth": 0,
+      "code_sha256": "4706c154813906e432cfb7cc6b1909233abe0d0d9a53e401f2eb3fe51ef37c8f",
+      "code_diff": "--- scripts/exp_n002.py\n+++ scripts/exp_n003.py\n@@ -11,9 +11,9 @@\n \n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n-STAGE = 'initial_impl'\n-WEIGHTS = (0.5, 0.5)\n-BASELINE_WEIGHT = 0.5\n+STAGE = 'baseline_tuning'\n+WEIGHTS = (0.2, 0.2)\n+BASELINE_WEIGHT = 0.2\n TRIALS = 600\n \n ",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.37722199999552686,
+          "stderr_path": "executions/n003/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.62125,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n003/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n004",
+      "stage": "baseline_tuning",
+      "action": "draft",
+      "parent_id": "n002",
+      "code_path": "scripts/exp_n004.py",
+      "rationale": "Draft with clean/noisy weights (0.35, 0.35).",
+      "debug_depth": 0,
+      "code_sha256": "f7700743f4c1f4a3c57562602d537817945dafc89b3f8c0ff4726245a8fc4314",
+      "code_diff": "--- scripts/exp_n002.py\n+++ scripts/exp_n004.py\n@@ -11,9 +11,9 @@\n \n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n-STAGE = 'initial_impl'\n-WEIGHTS = (0.5, 0.5)\n-BASELINE_WEIGHT = 0.5\n+STAGE = 'baseline_tuning'\n+WEIGHTS = (0.35, 0.35)\n+BASELINE_WEIGHT = 0.35\n TRIALS = 600\n \n ",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.34471530000155326,
+          "stderr_path": "executions/n004/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.616042,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n004/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n005",
+      "stage": "baseline_tuning",
+      "action": "improve",
+      "parent_id": "n003",
+      "code_path": "scripts/exp_n005.py",
+      "rationale": "Improve with clean/noisy weights (0.275, 0.275).",
+      "debug_depth": 0,
+      "code_sha256": "84afc8bde9271f89ca17dcd4ff463a9ee12764ad4f16cb0b2bc6a32a908fe694",
+      "code_diff": "--- scripts/exp_n003.py\n+++ scripts/exp_n005.py\n@@ -12,8 +12,8 @@\n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n STAGE = 'baseline_tuning'\n-WEIGHTS = (0.2, 0.2)\n-BASELINE_WEIGHT = 0.2\n+WEIGHTS = (0.275, 0.275)\n+BASELINE_WEIGHT = 0.275\n TRIALS = 600\n \n ",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.33102080000389833,
+          "stderr_path": "executions/n005/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.620833,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n005/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n006",
+      "stage": "creative_research",
+      "action": "draft",
+      "parent_id": "n003",
+      "code_path": "scripts/exp_n006.py",
+      "rationale": "Draft with clean/noisy weights (0.65, 0.15).",
+      "debug_depth": 0,
+      "code_sha256": "2134cb25841de823c6f9ff9efd2547c54738ed1da93d72f5e7141f51bfe3fb81",
+      "code_diff": "--- scripts/exp_n003.py\n+++ scripts/exp_n006.py\n@@ -11,8 +11,8 @@\n \n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n-STAGE = 'baseline_tuning'\n-WEIGHTS = (0.2, 0.2)\n+STAGE = 'creative_research'\n+WEIGHTS = (0.65, 0.15)\n BASELINE_WEIGHT = 0.2\n TRIALS = 600\n ",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.29185909999068826,
+          "stderr_path": "executions/n006/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.689167,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n006/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n007",
+      "stage": "creative_research",
+      "action": "draft",
+      "parent_id": "n003",
+      "code_path": "scripts/exp_n007.py",
+      "rationale": "Draft with clean/noisy weights (0.8, 0.06).",
+      "debug_depth": 0,
+      "code_sha256": "f1c97bf90e3449b7a91fb77de6269c4a865d5d731c98c8967059ec926043f8a1",
+      "code_diff": "--- scripts/exp_n003.py\n+++ scripts/exp_n007.py\n@@ -11,8 +11,8 @@\n \n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n-STAGE = 'baseline_tuning'\n-WEIGHTS = (0.2, 0.2)\n+STAGE = 'creative_research'\n+WEIGHTS = (0.8, 0.06)\n BASELINE_WEIGHT = 0.2\n TRIALS = 600\n ",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.3268251999979839,
+          "stderr_path": "executions/n007/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.705,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n007/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n008",
+      "stage": "creative_research",
+      "action": "improve",
+      "parent_id": "n007",
+      "code_path": "scripts/exp_n008.py",
+      "rationale": "Improve with clean/noisy weights (0.85, 0.05).",
+      "debug_depth": 0,
+      "code_sha256": "00eb0916bdeec3e0a44a37d94b85a369542567ba61ce093d727bb52ff3d2cb62",
+      "code_diff": "--- scripts/exp_n007.py\n+++ scripts/exp_n008.py\n@@ -12,7 +12,7 @@\n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n STAGE = 'creative_research'\n-WEIGHTS = (0.8, 0.06)\n+WEIGHTS = (0.85, 0.05)\n BASELINE_WEIGHT = 0.2\n TRIALS = 600\n ",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.3367396999965422,
+          "stderr_path": "executions/n008/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.704375,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n008/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n009",
+      "stage": "creative_research",
+      "action": "improve",
+      "parent_id": "n007",
+      "code_path": "scripts/exp_n009.py",
+      "rationale": "Improve with clean/noisy weights (0.85, 0.05).",
+      "debug_depth": 0,
+      "code_sha256": "00eb0916bdeec3e0a44a37d94b85a369542567ba61ce093d727bb52ff3d2cb62",
+      "code_diff": "--- scripts/exp_n007.py\n+++ scripts/exp_n009.py\n@@ -12,7 +12,7 @@\n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n STAGE = 'creative_research'\n-WEIGHTS = (0.8, 0.06)\n+WEIGHTS = (0.85, 0.05)\n BASELINE_WEIGHT = 0.2\n TRIALS = 600\n ",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 0.34126290000858717,
+          "stderr_path": "executions/n009/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.704375,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n009/results.json",
+      "figures": []
+    },
+    {
+      "node_id": "n010",
+      "stage": "ablation_and_plotting",
+      "action": "draft",
+      "parent_id": "n007",
+      "code_path": "scripts/exp_n010.py",
+      "rationale": "Draft with clean/noisy weights (0.8, 0.06).",
+      "debug_depth": 0,
+      "code_sha256": "4fbd5cd308751f8935e636431cb61acb47175d497e4bb5f48d7a0be293ba9b03",
+      "code_diff": "--- scripts/exp_n007.py\n+++ scripts/exp_n010.py\n@@ -11,7 +11,7 @@\n \n \n TOPIC = 'Adaptive Context Compression for Long-Horizon LLM Agents'\n-STAGE = 'creative_research'\n+STAGE = 'ablation_and_plotting'\n WEIGHTS = (0.8, 0.06)\n BASELINE_WEIGHT = 0.2\n TRIALS = 600",
+      "attempts": [
+        {
+          "returncode": 0,
+          "runtime_sec": 2.9323047999932896,
+          "stderr_path": "executions/n010/stderr.txt"
+        }
+      ],
+      "status": "ok",
+      "primary_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "value": 0.705,
+        "benchmark": "paired-ranking-0c643a7a7af4"
+      },
+      "result_path": "executions/n010/results.json",
+      "figures": [
+        "executions/n010/figures/ablation.png",
+        "executions/n010/figures/comparison.png"
+      ]
+    }
+  ]
+}

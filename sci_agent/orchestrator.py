@@ -1,9 +1,12 @@
 import json
 from pathlib import Path
 
+from .analysis import analyze_results
 from .bfts import ExperimentManager, load_budgets
 from .llm import OfflineMockLLM, OpenAICompatibleLLM
 from .ideation import IdeationAgent
+from .literature import review_literature
+from .method import design_method
 from .reviewer import ReviewerAgent
 from .skills import Skills
 from .tree import dump
@@ -52,16 +55,37 @@ class ResearchOrchestrator:
                 literature_file=config.literature_file,
             )
             summary["paper_count"] = len(papers)
+            summary["agent_axis"] = idea["agent_axis"]
             complete_stage("ideation")
+            progress("literature")
+            literature = review_literature(
+                llm, skills, self.output, topic, papers,
+                source=idea["literature_source"],
+            )
+            summary["literature"] = {
+                "paper_count": literature["paper_count"],
+                "accepted": literature["accepted"],
+                "verified": literature["verified"],
+            }
+            complete_stage("literature")
+            progress("method")
+            method_spec = design_method(llm, skills, self.output, idea, papers)
+            summary["method_steps"] = len(method_spec["steps"])
+            complete_stage("method")
             progress("experiments")
             manager = ExperimentManager(llm, skills, self.output, config.timeout, budgets)
             results, figures, champion = manager.run(idea)
             summary.update(champion=champion, primary_metric=results["primary_metric"])
             complete_stage("experiments")
+            progress("analysis")
+            analysis = analyze_results(llm, skills, self.output, idea, method_spec, results)
+            summary["analysis_findings"] = len(analysis["findings"])
+            complete_stage("analysis")
             progress("writing")
             tree = json.loads((self.output / "bfts_tree.json").read_text(encoding="utf-8"))
             writer = WriteupAgent(llm, skills, self.output)
-            manuscript = writer.write(idea, papers, tree, results, figures)
+            manuscript = writer.write(idea, papers, tree, results, figures,
+                                      method_spec=method_spec, analysis=analysis)
             complete_stage("writing")
             progress("review")
             reviewer = ReviewerAgent(llm, skills, self.output)

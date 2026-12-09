@@ -9,6 +9,8 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
+from .tree import dump
+
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ATOM = {"a": "http://www.w3.org/2005/Atom"}
@@ -259,6 +261,57 @@ def offline_literature(topic):
     records = _json_records(FIXTURE)
     return _unique(record for record in records
                    if not record.get("topics") or any(term in normalized_topic for term in record["topics"]))
+
+
+RELEVANCE_MIN = 2
+REVIEW_USES = ("claim", "compare", "baseline", "context")
+
+
+def review_literature(llm, skills, root, topic, papers, *, source="unknown", max_papers=8):
+    """Audit retrieved papers and ask the model to judge relevance and intended use."""
+    records = list(papers)[:max_papers]
+    if not records:
+        raise ValueError("Literature review requires at least one paper")
+    skill = skills.load("literature_review", "iclr_peer_review")
+    answer = llm.complete("literature_review", skill, {
+        "topic": topic,
+        "papers": [{"cite_key": p["cite_key"], "title": p["title"],
+                    "abstract": p.get("abstract", ""), "arxiv_id": p.get("arxiv_id", "")}
+                   for p in records],
+    })
+    judged = answer.get("reviews") if isinstance(answer, dict) else None
+    if not isinstance(judged, list) or len(judged) != len(records):
+        raise ValueError("Literature review must cover every retrieved paper")
+    by_key = {p["cite_key"]: p for p in records}
+    entries = []
+    for item in judged:
+        if not isinstance(item, dict) or item.get("cite_key") not in by_key:
+            raise ValueError("Literature review cites an unknown key")
+        relevance = item.get("relevance")
+        if isinstance(relevance, bool) or not isinstance(relevance, int) or not 1 <= relevance <= 5:
+            raise ValueError("Literature relevance must be an integer from 1 to 5")
+        use = item.get("use")
+        if use not in REVIEW_USES:
+            raise ValueError("Literature use must be claim/compare/baseline/context")
+        paper = by_key[item["cite_key"]]
+        entries.append({
+            "cite_key": paper["cite_key"], "title": paper["title"],
+            "arxiv_id": paper.get("arxiv_id", ""), "authors": paper.get("authors", []),
+            "year": paper.get("year"), "source": source,
+            "relevance": relevance, "use": use,
+            "limitation": str(item.get("limitation", "")).strip(),
+            "verified": bool(paper.get("arxiv_id") and paper.get("title")),
+        })
+    report = {
+        "topic": topic, "source": source, "paper_count": len(entries),
+        "accepted": sum(1 for entry in entries if entry["relevance"] >= RELEVANCE_MIN),
+        "rejected": [entry["cite_key"] for entry in entries
+                     if entry["relevance"] < RELEVANCE_MIN],
+        "verified": sum(1 for entry in entries if entry["verified"]),
+        "papers": entries,
+    }
+    dump(Path(root) / "literature/review.json", report)
+    return report
 
 
 def to_bibtex(papers):

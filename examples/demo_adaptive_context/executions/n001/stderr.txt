@@ -1,4 +1,0 @@
-Traceback (most recent call last):
-  File "C:\Users\13776\Desktop\��������Ŀʵ��\��6����Ŀʵ������\jiuwen-swarm-main\runs\demo_adaptive_context\scripts\exp_n001.py", line 1, in <module>
-    raise RuntimeError('Missing auxiliary scale configuration')
-RuntimeError: Missing auxiliary scale configuration

@@ -9,10 +9,13 @@ import pytest
 
 from sci_agent import llm as llm_module
 from sci_agent.__main__ import main
+from sci_agent.analysis import analyze_results, summarize
 from sci_agent.bfts import ExperimentManager, StageBudget
 from sci_agent.config import Config
 from sci_agent.ideation import IdeationAgent, _validate_candidate
 from sci_agent.llm import OfflineMockLLM, OpenAICompatibleLLM
+from sci_agent.literature import review_literature
+from sci_agent.method import validate_spec
 from sci_agent.orchestrator import ResearchOrchestrator
 from sci_agent.reviewer import ReviewerAgent, enforce_decision_gate, validate
 from sci_agent.skills import Skills
@@ -522,3 +525,104 @@ def test_compile_prefers_xelatex_for_cjk_manuscript(monkeypatch, tmp_path):
     status = WriteupAgent(_UnusedLLM(), Skills(tmp_path), tmp_path).compile(True, 5)
     assert status["status"] == "compiled"
     assert calls[0] == "xelatex"
+
+# ---------------------------------------------------------------------------
+# Five-stage pipeline: topic breakdown, literature review, method, analysis
+# ---------------------------------------------------------------------------
+
+BREAKDOWN_KEYS = ("problem", "agent_axis", "agent_link", "subquestions", "variables",
+                  "metric", "constraints", "risks", "falsifiable_prediction")
+
+
+def test_topic_breakdown_is_recorded_with_agent_axis(tmp_path):
+    agent = IdeationAgent(OfflineMockLLM(tmp_path), Skills(tmp_path), tmp_path, min_total_score=0)
+    papers, idea = agent.run(TOPIC)
+    assert papers
+    assert idea["agent_axis"] in ("context_engineering", "memory_engine", "self_evolution")
+    assert idea["agent_link"]
+    breakdown = json.loads((tmp_path / "topic_breakdown.json").read_text(encoding="utf-8"))
+    assert all(key in breakdown for key in BREAKDOWN_KEYS)
+
+
+def test_topic_breakdown_rejects_unknown_agent_axis(tmp_path):
+    agent = IdeationAgent(OfflineMockLLM(tmp_path), Skills(tmp_path), tmp_path)
+    breakdown = {"problem": "p", "agent_axis": "other", "agent_link": "l",
+                 "subquestions": ["q"], "variables": ["v"], "metric": "m",
+                 "constraints": ["c"], "risks": ["r"], "falsifiable_prediction": "f"}
+    with pytest.raises(ValueError, match="agent_axis"):
+        agent._validate_breakdown(breakdown, TOPIC)
+
+
+def test_literature_review_audits_every_paper(tmp_path):
+    papers = [
+        {"cite_key": "arxiv2305_14788", "title": "Adapting Language Models to Compress Contexts",
+         "abstract": "context compression for agents", "arxiv_id": "2305.14788",
+         "authors": ["A"], "year": 2023},
+        {"cite_key": "arxiv2310_05736", "title": "Prompt Compression",
+         "abstract": "budgeted token pruning", "arxiv_id": "2310.05736",
+         "authors": ["B"], "year": 2023},
+    ]
+    report = review_literature(OfflineMockLLM(tmp_path), Skills(tmp_path), tmp_path, TOPIC, papers,
+                               source="offline_bundled")
+    assert report["paper_count"] == 2 and report["verified"] == 2
+    assert {item["cite_key"] for item in report["papers"]} == {"arxiv2305_14788", "arxiv2310_05736"}
+    assert (tmp_path / "literature" / "review.json").is_file()
+
+
+def test_method_spec_requires_baseline_and_ablation_bindings():
+    idea = {"baselines": ["Uniform", "Signal"], "ablation_plan": ["No aux"]}
+    step = {"name": "read", "operation": "read", "description": "d",
+            "inputs": ["i"], "outputs": ["o"]}
+    spec = {"steps": [step, dict(step), dict(step)], "hyperparameters": {"budget": 8},
+            "complexity": "O(n)", "baseline_map": {"Uniform": "u", "Signal": "s"},
+            "ablation_map": {"No aux": "n"}, "predictions": ["p"]}
+    assert len(validate_spec(spec, idea)["steps"]) == 3
+    with pytest.raises(ValueError, match="misses baselines"):
+        validate_spec({**spec, "baseline_map": {"Uniform": "u"}}, idea)
+    with pytest.raises(ValueError, match="misses ablations"):
+        validate_spec({**spec, "ablation_map": {}}, idea)
+
+
+RESULTS = {
+    "primary_metric": {"name": "recall", "direction": "max", "value": 0.7},
+    "main_table": [{"Method": "Proposed", "Recall": 0.7, "SE": 0.01},
+                   {"Method": "Signal", "Recall": 0.6, "SE": 0.01}],
+    "ablation_table": [{"Method": "No aux", "Recall": 0.6, "SE": 0.01}],
+    "protocol": {"trials": 100, "budget": 8},
+}
+
+
+def test_analysis_rejects_numbers_absent_from_results(tmp_path):
+    stats = summarize(RESULTS)
+    assert stats["proposed"]["recall"] == 0.7 and stats["best_baseline"]["recall"] == 0.6
+
+    class Good:
+        def complete(self, stage, skill, payload):
+            current = payload["stats"]
+            evidence = (f"{current['proposed']['recall']:.3f} vs "
+                        f"{current['best_baseline']['recall']:.3f}")
+            return {"findings": [{"claim": "c", "evidence": evidence, "implication": "i"}],
+                    "caveats": ["proxy"]}
+
+    class Bad(Good):
+        def complete(self, stage, skill, payload):
+            return {"findings": [{"claim": "c", "evidence": "9.999", "implication": "i"}],
+                    "caveats": ["proxy"]}
+
+    idea = {"baselines": ["Signal"], "ablation_plan": ["No aux"]}
+    report = analyze_results(Good(), Skills(tmp_path), tmp_path, idea, {}, RESULTS)
+    assert report["linked_llm"] is True and report["findings"]
+    with pytest.raises(ValueError, match="unrecorded number"):
+        analyze_results(Bad(), Skills(tmp_path), tmp_path, idea, {}, RESULTS)
+
+
+def test_pipeline_records_five_stage_order(tmp_path):
+    config = Config(topic=TOPIC, mode="offline", timeout=5)
+    summary = ResearchOrchestrator(config, tmp_path / "run").run()
+    assert summary["completed_stages"][:5] == ["ideation", "literature", "method",
+                                               "experiments", "analysis"]
+    assert summary["agent_axis"] in ("context_engineering", "memory_engine", "self_evolution")
+    assert summary["method_steps"] >= 3
+    assert summary["analysis_findings"] >= 1
+    assert (tmp_path / "run" / "method_spec.json").is_file()
+    assert (tmp_path / "run" / "analysis.json").is_file()

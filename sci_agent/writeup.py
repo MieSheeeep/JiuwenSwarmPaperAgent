@@ -20,6 +20,7 @@ SECTIONS = (
 CITATION = re.compile(r"\\cite\{([^{}\n]+)\}|\[@([^\]\n]+)\]")
 CITE_KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]*")
 FIGURE_PATH = re.compile(r"figures/[a-zA-Z0-9][a-zA-Z0-9._-]*\.png")
+ICLR_ASSETS = Path(__file__).with_name("assets") / "iclr2025"
 TEX_ESCAPES = {
     "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$",
     "&": r"\&", "%": r"\%", "#": r"\#", "_": r"\_",
@@ -37,7 +38,7 @@ class WriteupAgent:
         self.skills = skills
         self.root = Path(root)
 
-    def write(self, idea, papers, tree, results, figures):
+    def write(self, idea, papers, tree, results, figures, *, method_spec=None, analysis=None):
         self.title = " ".join(idea["title"].split())
         for figure in figures:
             if not FIGURE_PATH.fullmatch(figure) or not (self.root / figure).is_file():
@@ -47,7 +48,8 @@ class WriteupAgent:
                       ("node_id", "parent_id", "stage", "action", "status", "primary_metric", "rationale")}
                      for node_id in tree["best_path"]]
         self.context = {"idea": idea, "papers": papers, "results": results, "figures": figures,
-                        "best_path": best_path, "stage_winners": tree["stage_winners"]}
+                        "best_path": best_path, "stage_winners": tree["stage_winners"],
+                        "method_spec": method_spec, "analysis": analysis}
         self.citation_keys = {paper["cite_key"] for paper in papers}
         if any(not CITE_KEY.fullmatch(key) for key in self.citation_keys):
             raise ValueError("Literature contains an invalid BibTeX key")
@@ -103,6 +105,11 @@ class WriteupAgent:
     def compile(self, enabled, timeout):
         status = {"status": "disabled", "repairs": 0}
         if enabled:
+            for asset in ("iclr2025_conference.sty", "iclr2025_conference.bst",
+                          "fancyhdr.sty", "natbib.sty"):
+                source_asset = ICLR_ASSETS / asset
+                if source_asset.is_file():
+                    shutil.copyfile(source_asset, self.root / asset)
             source = self.root / "paper.tex"
             text = source.read_text(encoding="utf-8") if source.is_file() else ""
             has_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text))
@@ -294,14 +301,11 @@ def _latex_table(label, caption, rows):
 
 
 def _latex(title, sections, results, figures, *, bibliography="references", figure_prefix=""):
-    lines = [r"\documentclass[10pt,twocolumn]{article}", r"\usepackage[margin=.8in]{geometry}",
-             r"\usepackage{iftex}",
-             r"\ifPDFTeX\usepackage[T1]{fontenc}\else\usepackage{fontspec}\fi"]
+    lines = [r"\documentclass{article}", r"\usepackage{iclr2025_conference}"]
     document_text = title + "\n".join(sections.values()) + str(results)
     if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", document_text):
         lines.append(r"\usepackage[UTF8,scheme=plain]{ctex}")
     lines.extend([r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs}",
-                  r"\usepackage[numbers,sort&compress]{natbib}", r"\usepackage[hidelinks]{hyperref}",
                   rf"\title{{{_tex(title)}}}", r"\author{Anonymous authors}",
                   r"\begin{document}", r"\maketitle"])
     for name, text in sections.items():
@@ -324,6 +328,6 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
                               rf"\includegraphics[width=\linewidth]{{{figure_prefix}{path}}}",
                               rf"\caption{{{_tex(_figure_caption(path))}.}}"
                               rf"\label{{fig:experiment-{index}}}", r"\end{figure}"])
-    lines.extend([r"\bibliographystyle{plainnat}", rf"\bibliography{{{bibliography}}}",
+    lines.extend([r"\bibliographystyle{iclr2025_conference}", rf"\bibliography{{{bibliography}}}",
                   r"\end{document}", ""])
     return "\n".join(lines)

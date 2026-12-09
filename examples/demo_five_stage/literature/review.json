@@ -1,0 +1,100 @@
+{
+  "topic": "Adaptive Context Compression for Long-Horizon LLM Agents",
+  "source": "offline_fixture",
+  "paper_count": 5,
+  "accepted": 5,
+  "rejected": [],
+  "verified": 5,
+  "papers": [
+    {
+      "cite_key": "arxiv2305_14788",
+      "title": "Adapting Language Models to Compress Contexts",
+      "arxiv_id": "2305.14788",
+      "authors": [
+        "Alexis Chevalier",
+        "Alexander Wettig",
+        "Anirudh Ajith",
+        "Danqi Chen"
+      ],
+      "year": 2023,
+      "source": "offline_fixture",
+      "relevance": 3,
+      "use": "compare",
+      "limitation": "Abstract-only metadata; full text not audited offline.",
+      "verified": true
+    },
+    {
+      "cite_key": "arxiv2310_05736",
+      "title": "LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models",
+      "arxiv_id": "2310.05736",
+      "authors": [
+        "Huiqiang Jiang",
+        "Qianhui Wu",
+        "Chin-Yew Lin",
+        "Yuqing Yang",
+        "Lili Qiu"
+      ],
+      "year": 2023,
+      "source": "offline_fixture",
+      "relevance": 3,
+      "use": "compare",
+      "limitation": "Abstract-only metadata; full text not audited offline.",
+      "verified": true
+    },
+    {
+      "cite_key": "arxiv2310_06839",
+      "title": "LongLLMLingua: Accelerating and Enhancing LLMs in Long Context Scenarios via Prompt Compression",
+      "arxiv_id": "2310.06839",
+      "authors": [
+        "Huiqiang Jiang",
+        "Qianhui Wu",
+        "Xufang Luo",
+        "Dongsheng Li",
+        "Chin-Yew Lin",
+        "Yuqing Yang",
+        "Lili Qiu"
+      ],
+      "year": 2023,
+      "source": "offline_fixture",
+      "relevance": 3,
+      "use": "compare",
+      "limitation": "Abstract-only metadata; full text not audited offline.",
+      "verified": true
+    },
+    {
+      "cite_key": "arxiv2003_12206",
+      "title": "Improving Reproducibility in Machine Learning Research (A Report from the NeurIPS 2019 Reproducibility Program)",
+      "arxiv_id": "2003.12206",
+      "authors": [
+        "Joelle Pineau",
+        "Philippe Vincent-Lamarre",
+        "Koustuv Sinha",
+        "Vincent Larivière",
+        "Alina Beygelzimer",
+        "Florence d'Alché-Buc",
+        "Emily Fox",
+        "Hugo Larochelle"
+      ],
+      "year": 2020,
+      "source": "offline_fixture",
+      "relevance": 2,
+      "use": "context",
+      "limitation": "Abstract-only metadata; full text not audited offline.",
+      "verified": true
+    },
+    {
+      "cite_key": "arxiv1811_12808",
+      "title": "Model Evaluation, Model Selection, and Algorithm Selection in Machine Learning",
+      "arxiv_id": "1811.12808",
+      "authors": [
+        "Sebastian Raschka"
+      ],
+      "year": 2018,
+      "source": "offline_fixture",
+      "relevance": 2,
+      "use": "context",
+      "limitation": "Abstract-only metadata; full text not audited offline.",
+      "verified": true
+    }
+  ]
+}

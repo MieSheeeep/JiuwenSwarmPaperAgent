@@ -1,0 +1,39 @@
+{
+  "status": "complete",
+  "topic": "Adaptive Context Compression for Long-Horizon LLM Agents",
+  "mode": "offline",
+  "completed_stages": [
+    "ideation",
+    "literature",
+    "method",
+    "experiments",
+    "analysis",
+    "writing",
+    "review",
+    "complete"
+  ],
+  "stage": "complete",
+  "paper_count": 5,
+  "agent_axis": "context_engineering",
+  "literature": {
+    "paper_count": 5,
+    "accepted": 5,
+    "verified": 5
+  },
+  "method_steps": 4,
+  "champion": "n010",
+  "primary_metric": {
+    "name": "mean top-k recall",
+    "direction": "max",
+    "value": 0.705,
+    "benchmark": "paired-ranking-0c643a7a7af4"
+  },
+  "analysis_findings": 2,
+  "review_decision": "Borderline reject",
+  "review_overall": 5,
+  "quality_gate": "borderline",
+  "pdf_status": {
+    "status": "disabled",
+    "repairs": 0
+  }
+}
