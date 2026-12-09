@@ -1,0 +1,133 @@
+{
+  "panel": [
+    {
+      "scores": {
+        "Originality": 2,
+        "Quality": 2,
+        "Clarity": 3,
+        "Significance": 2,
+        "Overall": 4,
+        "Confidence": 3
+      },
+      "Strengths": [
+        "Matched candidate sets and a recorded selection path."
+      ],
+      "Weaknesses": [
+        {
+          "section": "Discussion & Limitations",
+          "issue": "Reuse of the exploratory sample during selection may inflate the selected score.",
+          "recommendation": "State the evidence scope and describe independent validation."
+        }
+      ],
+      "Questions": [
+        "Can quality be measured without access to synthetic strata?"
+      ],
+      "Decision": "Reject",
+      "perspective": "methodology"
+    },
+    {
+      "scores": {
+        "Originality": 2,
+        "Quality": 2,
+        "Clarity": 3,
+        "Significance": 2,
+        "Overall": 3,
+        "Confidence": 3
+      },
+      "Strengths": [
+        "Matched candidate sets and a recorded selection path."
+      ],
+      "Weaknesses": [
+        {
+          "section": "Discussion & Limitations",
+          "issue": "Reuse of the exploratory sample during selection may inflate the selected score.",
+          "recommendation": "State the evidence scope and describe independent validation."
+        }
+      ],
+      "Questions": [
+        "Can quality be measured without access to synthetic strata?"
+      ],
+      "Decision": "Reject",
+      "perspective": "novelty"
+    },
+    {
+      "scores": {
+        "Originality": 2,
+        "Quality": 2,
+        "Clarity": 3,
+        "Significance": 2,
+        "Overall": 4,
+        "Confidence": 3
+      },
+      "Strengths": [
+        "Matched candidate sets and a recorded selection path."
+      ],
+      "Weaknesses": [
+        {
+          "section": "Discussion & Limitations",
+          "issue": "Reuse of the exploratory sample during selection may inflate the selected score.",
+          "recommendation": "State the evidence scope and describe independent validation."
+        }
+      ],
+      "Questions": [
+        "Can quality be measured without access to synthetic strata?"
+      ],
+      "Decision": "Reject",
+      "perspective": "clarity"
+    }
+  ],
+  "meta": {
+    "scores": {
+      "Originality": 2.0,
+      "Quality": 2.0,
+      "Clarity": 3.0,
+      "Significance": 2.0,
+      "Overall": 3.6666666666666665,
+      "Confidence": 3.0
+    },
+    "mean_overall": 3.6666666666666665,
+    "weaknesses": [
+      {
+        "section": "Discussion & Limitations",
+        "issue": "Reuse of the exploratory sample during selection may inflate the selected score.",
+        "recommendation": "State the evidence scope and describe independent validation."
+      }
+    ],
+    "decision": "Reject"
+  },
+  "scores": {
+    "Originality": 2.0,
+    "Quality": 2.0,
+    "Clarity": 3.0,
+    "Significance": 2.0,
+    "Overall": 3.6666666666666665,
+    "Confidence": 3.0
+  },
+  "overall": 3.6666666666666665,
+  "weaknesses": [
+    {
+      "section": "Discussion & Limitations",
+      "issue": "Reuse of the exploratory sample during selection may inflate the selected score.",
+      "recommendation": "State the evidence scope and describe independent validation."
+    }
+  ],
+  "decision": "Reject",
+  "Weaknesses": [
+    {
+      "section": "Discussion & Limitations",
+      "issue": "Reuse of the exploratory sample during selection may inflate the selected score.",
+      "recommendation": "State the evidence scope and describe independent validation."
+    }
+  ],
+  "Decision": "Reject",
+  "Strengths": [
+    "Matched candidate sets and a recorded selection path."
+  ],
+  "Questions": [
+    "Can quality be measured without access to synthetic strata?"
+  ],
+  "visual_review": {
+    "status": "skipped",
+    "reason": "text-only model; set VISION_MODEL_NAME to enable VLM figure review"
+  }
+}

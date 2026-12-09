@@ -1,0 +1,89 @@
+{
+  "topic": "Adaptive Context Compression for Long-Horizon LLM Agents",
+  "protocol": {
+    "kind": "synthetic proxy",
+    "trials": 600,
+    "budget": 8,
+    "candidates_per_trial": 48,
+    "stage": "baseline_tuning",
+    "query_concepts": [
+      "adaptive",
+      "context",
+      "compression",
+      "for",
+      "long",
+      "horizon",
+      "llm",
+      "agents"
+    ],
+    "baseline_weight": 0.275,
+    "proposed_auxiliary_weight_clean": 0.275,
+    "proposed_auxiliary_weight_noisy": 0.275,
+    "scope": "Paired exploratory benchmark reused for iteration and selection."
+  },
+  "main_table": [
+    {
+      "Method": "Uniform",
+      "Recall": 0.164792,
+      "SE": 0.004846,
+      "Noisy": 0.17,
+      "Clean": 0.159583
+    },
+    {
+      "Method": "Signal",
+      "Recall": 0.608958,
+      "SE": 0.005676,
+      "Noisy": 0.614583,
+      "Clean": 0.603333
+    },
+    {
+      "Method": "Tuned",
+      "Recall": 0.620833,
+      "SE": 0.006141,
+      "Noisy": 0.556667,
+      "Clean": 0.685
+    },
+    {
+      "Method": "Proposed",
+      "Recall": 0.620833,
+      "SE": 0.006141,
+      "Noisy": 0.556667,
+      "Clean": 0.685
+    }
+  ],
+  "ablation_table": [
+    {
+      "Method": "Proposed",
+      "Recall": 0.620833,
+      "SE": 0.006141,
+      "Noisy": 0.556667,
+      "Clean": 0.685
+    },
+    {
+      "Method": "No aux",
+      "Recall": 0.608958,
+      "SE": 0.005676,
+      "Noisy": 0.614583,
+      "Clean": 0.603333
+    },
+    {
+      "Method": "No gate",
+      "Recall": 0.620833,
+      "SE": 0.006141,
+      "Noisy": 0.556667,
+      "Clean": 0.685
+    }
+  ],
+  "failure_analysis": {
+    "noisy_recall": 0.556667,
+    "clean_recall": 0.685,
+    "clean_minus_noisy": 0.128333,
+    "caveat": "Quality strata are observable by construction in the simulation."
+  },
+  "primary_metric": {
+    "name": "mean top-k recall",
+    "direction": "max",
+    "value": 0.620833,
+    "benchmark": "paired-ranking-0c643a7a7af4"
+  }
+}

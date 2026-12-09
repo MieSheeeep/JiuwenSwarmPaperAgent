@@ -1,0 +1,128 @@
+{
+  "title": "Adaptive Context Compression for Long-Horizon LLM Agents: Quality-aware evidence fusion",
+  "problem": "For Adaptive Context Compression for Long-Horizon LLM Agents, how does quality-aware evidence fusion affect recovery under a fixed selection budget?",
+  "hypothesis": "Quality-aware evidence fusion increases mean top-k recall relative to fixed fusion.",
+  "method_design": "Blend primary and auxiliary scores with a quality-dependent weight.",
+  "baselines": [
+    "Uniform selection",
+    "Primary-signal ranking",
+    "Protocol-tuned fixed fusion"
+  ],
+  "ablation_plan": [
+    "Remove the auxiliary signal",
+    "Replace adaptation with the tuned fixed weight"
+  ],
+  "evaluation_metric": {
+    "name": "mean top-k recall",
+    "direction": "max",
+    "benchmark": "paired-ranking-0c643a7a7af4",
+    "min_delta": 0.0
+  },
+  "scores": {
+    "Interestingness": 8,
+    "Feasibility": 9,
+    "Novelty": 6
+  },
+  "novelty_reflection": "arxiv2305_14788 describes Adapting Language Models to Compress Contexts: The authors adapt pretrained language models to encode long documents into summary vectors that act as soft prompts. arxiv2310_05736 describes LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models: LLMLingua uses a compression budget, iterative token pruning, and instruction tuning for model alignment. The candidate tests blend primary and auxiliary scores with a quality-dependent weight with controlled noise and matched budgets. Evidence is limited to the supplied abstracts and the candidate's distinguishing test.",
+  "cite_keys": [
+    "arxiv2305_14788",
+    "arxiv2310_05736"
+  ],
+  "topic": "Adaptive Context Compression for Long-Horizon LLM Agents",
+  "literature_source": "offline_fixture",
+  "candidates": [
+    {
+      "title": "Adaptive Context Compression for Long-Horizon LLM Agents: Quality-aware evidence fusion",
+      "problem": "For Adaptive Context Compression for Long-Horizon LLM Agents, how does quality-aware evidence fusion affect recovery under a fixed selection budget?",
+      "hypothesis": "Quality-aware evidence fusion increases mean top-k recall relative to fixed fusion.",
+      "method_design": "Blend primary and auxiliary scores with a quality-dependent weight.",
+      "baselines": [
+        "Uniform selection",
+        "Primary-signal ranking",
+        "Protocol-tuned fixed fusion"
+      ],
+      "ablation_plan": [
+        "Remove the auxiliary signal",
+        "Replace adaptation with the tuned fixed weight"
+      ],
+      "evaluation_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "benchmark": "paired-ranking-0c643a7a7af4",
+        "min_delta": 0.0
+      },
+      "scores": {
+        "Interestingness": 8,
+        "Feasibility": 9,
+        "Novelty": 6
+      },
+      "novelty_reflection": "arxiv2305_14788 describes Adapting Language Models to Compress Contexts: The authors adapt pretrained language models to encode long documents into summary vectors that act as soft prompts. arxiv2310_05736 describes LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models: LLMLingua uses a compression budget, iterative token pruning, and instruction tuning for model alignment. The candidate tests blend primary and auxiliary scores with a quality-dependent weight with controlled noise and matched budgets. Evidence is limited to the supplied abstracts and the candidate's distinguishing test.",
+      "cite_keys": [
+        "arxiv2305_14788",
+        "arxiv2310_05736"
+      ]
+    },
+    {
+      "title": "Adaptive Context Compression for Long-Horizon LLM Agents: Dispersion-calibrated budget allocation",
+      "problem": "For Adaptive Context Compression for Long-Horizon LLM Agents, how does dispersion-calibrated budget allocation affect recovery under a fixed selection budget?",
+      "hypothesis": "Dispersion-calibrated budget allocation increases mean top-k recall relative to fixed fusion.",
+      "method_design": "Allocate a shared budget using across-item dispersion.",
+      "baselines": [
+        "Uniform selection",
+        "Primary-signal ranking",
+        "Protocol-tuned fixed fusion"
+      ],
+      "ablation_plan": [
+        "Remove the auxiliary signal",
+        "Replace adaptation with the tuned fixed weight"
+      ],
+      "evaluation_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "benchmark": "paired-ranking-0c643a7a7af4",
+        "min_delta": 0.0
+      },
+      "scores": {
+        "Interestingness": 8,
+        "Feasibility": 6,
+        "Novelty": 5
+      },
+      "novelty_reflection": "arxiv2305_14788 describes Adapting Language Models to Compress Contexts: The authors adapt pretrained language models to encode long documents into summary vectors that act as soft prompts. arxiv2310_05736 describes LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models: LLMLingua uses a compression budget, iterative token pruning, and instruction tuning for model alignment. The candidate tests allocate a shared budget using across-item dispersion with controlled noise and matched budgets. Evidence is limited to the supplied abstracts and the candidate's distinguishing test.",
+      "cite_keys": [
+        "arxiv2305_14788",
+        "arxiv2310_05736"
+      ]
+    },
+    {
+      "title": "Adaptive Context Compression for Long-Horizon LLM Agents: Rank agreement filtering",
+      "problem": "For Adaptive Context Compression for Long-Horizon LLM Agents, how does rank agreement filtering affect recovery under a fixed selection budget?",
+      "hypothesis": "Rank agreement filtering increases mean top-k recall relative to fixed fusion.",
+      "method_design": "Suppress conflicting auxiliary ranks with a consensus threshold.",
+      "baselines": [
+        "Uniform selection",
+        "Primary-signal ranking",
+        "Protocol-tuned fixed fusion"
+      ],
+      "ablation_plan": [
+        "Remove the auxiliary signal",
+        "Replace adaptation with the tuned fixed weight"
+      ],
+      "evaluation_metric": {
+        "name": "mean top-k recall",
+        "direction": "max",
+        "benchmark": "paired-ranking-0c643a7a7af4",
+        "min_delta": 0.0
+      },
+      "scores": {
+        "Interestingness": 8,
+        "Feasibility": 6,
+        "Novelty": 5
+      },
+      "novelty_reflection": "arxiv2305_14788 describes Adapting Language Models to Compress Contexts: The authors adapt pretrained language models to encode long documents into summary vectors that act as soft prompts. arxiv2310_05736 describes LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models: LLMLingua uses a compression budget, iterative token pruning, and instruction tuning for model alignment. The candidate tests suppress conflicting auxiliary ranks with a consensus threshold with controlled noise and matched budgets. Evidence is limited to the supplied abstracts and the candidate's distinguishing test.",
+      "cite_keys": [
+        "arxiv2305_14788",
+        "arxiv2310_05736"
+      ]
+    }
+  ]
+}

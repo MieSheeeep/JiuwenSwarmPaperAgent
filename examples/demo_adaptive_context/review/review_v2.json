@@ -1,0 +1,33 @@
+{
+  "scores": {
+    "Originality": 2,
+    "Quality": 3,
+    "Clarity": 3,
+    "Significance": 2,
+    "Overall": 5,
+    "Confidence": 3
+  },
+  "Strengths": [
+    "Matched candidate sets and a recorded selection path."
+  ],
+  "Weaknesses": [
+    {
+      "section": "Discussion & Limitations",
+      "issue": "Independent validation remains future work.",
+      "recommendation": "State the evidence scope and describe independent validation."
+    }
+  ],
+  "Questions": [
+    "Can quality be measured without access to synthetic strata?"
+  ],
+  "Decision": "Borderline reject",
+  "overall": 5,
+  "weaknesses": [
+    {
+      "section": "Discussion & Limitations",
+      "issue": "Independent validation remains future work.",
+      "recommendation": "State the evidence scope and describe independent validation."
+    }
+  ],
+  "decision": "Borderline reject"
+}
