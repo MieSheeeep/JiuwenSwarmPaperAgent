@@ -10,6 +10,10 @@ from urllib.request import Request, urlopen
 from .jiuwen_bridge import JiuwenRailGuard
 
 
+class BudgetExceededError(RuntimeError):
+    """Raised when a live LLM call would exceed the configured budget."""
+
+
 class OpenAICompatibleLLM:
     def __init__(self, config, run_dir):
         if not config.api_key or not config.model_name:
@@ -18,6 +22,30 @@ class OpenAICompatibleLLM:
         self.log = run_dir / "llm_calls.jsonl"
         self.rail_guard = JiuwenRailGuard(run_dir)
         self.endpoint = config.api_base_url.rstrip("/") + "/chat/completions"
+        self.spent_calls = 0
+        self.spent_tokens = 0
+
+    def _admit(self, stage):
+        calls, tokens = self.config.max_llm_calls, self.config.max_total_tokens
+        if calls is not None and self.spent_calls >= calls:
+            self._log_budget(stage, "calls", self.spent_calls, calls)
+            raise BudgetExceededError(f"LLM budget exceeded: calls {self.spent_calls}/{calls} at {stage}")
+        if tokens is not None and self.spent_tokens >= tokens:
+            self._log_budget(stage, "tokens", self.spent_tokens, tokens)
+            raise BudgetExceededError(f"LLM budget exceeded: tokens {self.spent_tokens}/{tokens} at {stage}")
+        self.spent_calls += 1
+
+    def _record_usage(self, usage):
+        total = usage.get("total_tokens") if isinstance(usage, dict) else None
+        if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
+            self.spent_tokens += total
+
+    def _log_budget(self, stage, kind, spent, limit):
+        event = {"stage": stage, "model": self.config.model_name, "usage": None,
+                 "status": "budget_exceeded", "budget_kind": kind,
+                 "spent": spent, "limit": limit}
+        with self.log.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(event) + "\n")
 
     def complete(self, stage, skill, payload):
         return self._complete(stage, skill, json.dumps(payload, ensure_ascii=False),
@@ -49,11 +77,15 @@ class OpenAICompatibleLLM:
             )
             if not isinstance(answer.get("findings"), list):
                 raise ValueError("Visual review requires a findings list")
+        except BudgetExceededError:
+            raise
         except (OSError, RuntimeError, ValueError):
             return {"status": "failed", "reason": "figure read or vision model request failed"}
         return {"status": "ok", "model": model, "findings": answer["findings"]}
 
     def _complete(self, stage, skill, content, model, endpoint, api_key):
+        # Reject the call before doing any network work once a budget is exhausted.
+        self._admit(stage)
         # Each call starts a new conversation.
         body = {"model": model, "temperature": 0,
                 "response_format": {"type": "json_object"},
@@ -73,6 +105,7 @@ class OpenAICompatibleLLM:
             with urlopen(request, timeout=self.config.timeout) as response:
                 data = json.load(response)
             event["usage"] = data.get("usage")
+            self._record_usage(event["usage"])
             choice = data["choices"][0]
             if choice.get("finish_reason") == "length":
                 raise ValueError(f"Model response was truncated at {stage}")

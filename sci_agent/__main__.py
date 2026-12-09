@@ -22,6 +22,10 @@ def main():
     run.add_argument("--timeout", type=int, default=defaults.timeout)
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--reserved-output", action="store_true", help=argparse.SUPPRESS)
+    run.add_argument("--max-llm-calls", type=int, default=None, help="Cap the number of live LLM calls")
+    run.add_argument("--max-total-tokens", type=int, default=None, help="Cap cumulative reported tokens")
+    run.add_argument("--strict", action="store_true",
+                     help="Fail immediately instead of degrading after writing")
     web = commands.add_parser("web", help="Open the local research console")
     web.add_argument("--runs-dir", type=Path, default=Path("runs"))
     web.add_argument("--port", type=int, default=8765)
@@ -61,10 +65,15 @@ def main():
         return 0
     from .orchestrator import ResearchOrchestrator
 
+    budget = {key: value for key, value in (
+        ("max_llm_calls", args.max_llm_calls),
+        ("max_total_tokens", args.max_total_tokens),
+    ) if value is not None}
     try:
         config = Config.from_env(topic=args.topic, mode=args.mode, timeout=args.timeout,
                                  stage_budgets=args.stage_budgets, compile_pdf=args.compile_pdf,
-                                 live_arxiv=args.live_arxiv, literature_file=args.literature_file)
+                                 live_arxiv=args.live_arxiv, literature_file=args.literature_file,
+                                 strict=args.strict, **budget)
         summary = ResearchOrchestrator(config, args.output).run(reserved=args.reserved_output)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Run failed: {exc}", file=sys.stderr)

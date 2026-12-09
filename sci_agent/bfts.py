@@ -60,8 +60,10 @@ class BestFirstTreeSearch:
         return max(valid, key=lambda node: node.primary_metric["value"] *
                    (1 if node.primary_metric["direction"] == "max" else -1), default=None)
 
-    def select(self):
+    def select(self, force_draft=False):
         nodes = self.nodes
+        if force_draft:
+            return "draft", self.seed
         if sum(node.action == "draft" for node in nodes) < self.budget.num_drafts:
             return "draft", self.seed
         parents = {node.parent_id for node in nodes}
@@ -98,8 +100,10 @@ class ExperimentManager:
             self.tree.stages.append(entry)
             self.tree.save()
             reason = "budget_exhausted"
+            force_draft = False
             for step in range(budget.max_steps):
-                action, parent = search.select()
+                action, parent = search.select(force_draft)
+                force_draft = False
                 payload = {"stage": stage, "step": step, "action": action, "idea": idea,
                            "budget": vars(budget), "metric_contract": metric,
                            "nodes": [self.tree.describe(node) for node in search.nodes],
@@ -113,6 +117,11 @@ class ExperimentManager:
                     else:
                         payload["results"] = self._results(parent)
                 answer = self.llm.complete("experiment_" + action, skill, payload)
+                probe = str(answer.get("probe_decision") or "").strip().casefold()
+                if answer.get("action") == "no_go" or probe == "no_go":
+                    entry.update(status="pruned", reason="probe_no_go")
+                    self.tree.save()
+                    raise RuntimeError(f"{stage} pruned by probe no_go. See bfts_tree.json.")
                 if answer.get("action") == "stop_stage":
                     if action == "improve":
                         reason = "stop_stage"
@@ -121,15 +130,38 @@ class ExperimentManager:
                                                skill + "\nThis step requires executable code.", payload)
                 node = self.tree.add(stage, action, parent, answer.get("rationale", ""))
                 self._execute(node, answer.get("code"), metric)
-                if stage == "initial_impl" and search.best() and step + 1 >= budget.num_drafts:
-                    reason = "working_prototype"
-                    break
+                if probe == "pivot":
+                    force_draft = True
+                if step + 1 >= budget.num_drafts:
+                    drafts = [node for node in search.nodes if node.action == "draft"]
+                    parents = {node.parent_id for node in search.nodes}
+                    debuggable = any(node.status == "buggy" and node.node_id not in parents
+                                     and node.debug_depth < budget.max_debug_depth
+                                     for node in search.nodes)
+                    if (budget.num_drafts > 1 and len(drafts) >= budget.num_drafts
+                            and search.best() is None and not debuggable):
+                        entry.update(status="pruned", reason="initial_drafts_failed")
+                        self.tree.save()
+                        raise RuntimeError(f"{stage} pruned: no working draft. See bfts_tree.json.")
+                    if stage == "initial_impl" and search.best():
+                        reason = "working_prototype"
+                        break
 
             winner = search.best()
             if winner is None:
                 entry["status"] = "failed"
                 self.tree.save()
                 raise RuntimeError(f"{stage} exhausted its budget without a valid node. See bfts_tree.json.")
+            if stage == "creative_research":
+                gain = self._gain(winner)
+                min_delta = float(idea["evaluation_metric"].get("min_delta", 0.0) or 0.0)
+                met = gain >= min_delta if min_delta > 0 else gain > 0
+                if not met:
+                    entry.update(status="pruned", reason="min_delta_not_met")
+                    self.tree.save()
+                    raise RuntimeError(
+                        f"{stage} pruned: gain {gain:.6f} did not meet min_delta {min_delta}."
+                        " See bfts_tree.json.")
             seed = winner
             metric = winner.primary_metric
             self.tree.stage_winners[stage] = winner.node_id
@@ -137,7 +169,7 @@ class ExperimentManager:
             self.tree.save()
 
         shutil.copyfile(self.root / seed.result_path, self.root / "results.json")
-        (self.root / "figures").mkdir()
+        (self.root / "figures").mkdir(parents=True, exist_ok=True)
         for name in seed.figures:
             source = self.root / name
             shutil.copyfile(source, self.root / "figures" / source.name)
@@ -145,6 +177,15 @@ class ExperimentManager:
         plot_tree(tree_plot, self.tree)
         figures = [f"figures/{Path(name).name}" for name in seed.figures]
         return self._results(seed), [*figures, "figures/search_tree.png"], seed.node_id
+
+    def _gain(self, winner):
+        baseline_id = self.tree.stage_winners.get("baseline_tuning")
+        baseline = next((node for node in self.tree.nodes if node.node_id == baseline_id), None)
+        if baseline is None or not baseline.primary_metric or not winner.primary_metric:
+            raise RuntimeError("Creative gain requires a baseline_tuning winner")
+        if winner.primary_metric["direction"] == "max":
+            return winner.primary_metric["value"] - baseline.primary_metric["value"]
+        return baseline.primary_metric["value"] - winner.primary_metric["value"]
 
     def _results(self, node):
         return json.loads((self.root / node.result_path).read_text(encoding="utf-8"))

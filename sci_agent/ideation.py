@@ -1,5 +1,7 @@
 """Generate, verify and rank three research hypotheses against retrieved literature."""
 
+import math
+
 from pathlib import Path
 
 from .literature import (arxiv_query, enrich_arxiv_papers, load_literature,
@@ -11,10 +13,13 @@ DIMENSIONS = ("Interestingness", "Feasibility", "Novelty")
 
 
 class IdeationAgent:
-    def __init__(self, llm, skills, root):
+    def __init__(self, llm, skills, root, min_total_score=18):
         self.llm = llm
         self.skills = skills
         self.root = Path(root)
+        self.min_total_score = min_total_score
+        if isinstance(min_total_score, bool) or not isinstance(min_total_score, int) or min_total_score < 0:
+            raise ValueError("min_total_score must be a nonnegative integer")
 
     def run(self, topic, *, live=False, literature_file=None):
         skill = self.skills.load("ideation", "ideation_and_novelty")
@@ -95,10 +100,25 @@ class IdeationAgent:
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("Novelty reflection must include non-empty rationale")
             if keys and not citations:
-                citations = [records[0]["cite_key"]]
+                retry = self.llm.complete("novelty_reflection", skill + (
+                    "\nReturn cite_keys drawn only from the supplied valid keys; do not invent keys."),
+                    {**context, "candidate": candidate, "papers": records,
+                     "candidate_search": candidate_queries, "cite_keys": sorted(keys)})
+                retry_citations = retry.get("cite_keys")
+                if isinstance(retry_citations, list):
+                    retry_citations = [k.strip() for k in retry_citations
+                                       if isinstance(k, str) and k.strip() in keys]
+                if not retry_citations:
+                    raise ValueError("Novelty reflection must cite at least one valid literature key")
+                citations = retry_citations
             candidate.update(scores=scores, novelty_reflection=text, cite_keys=citations)
         candidates.sort(key=lambda item: (sum(item["scores"][key] for key in DIMENSIONS),
                                           item["scores"]["Novelty"]), reverse=True)
+        top_score = sum(candidates[0]["scores"][key] for key in DIMENSIONS)
+        if top_score < self.min_total_score:
+            raise ValueError(
+                f"Top candidate total score {top_score} is below the admission threshold "
+                f"{self.min_total_score}")
         idea = {**candidates[0], "topic": topic, "literature_source": source, "candidates": candidates}
         dump(self.root / "idea.json", idea)
         return records, idea
@@ -153,3 +173,9 @@ def _validate_candidate(candidate):
             or any(not isinstance(metric.get(key), str) or not metric[key].strip()
                    for key in ("name", "benchmark"))):
         raise ValueError("Evaluation metric requires name, min/max direction and benchmark")
+    min_delta = metric.get("min_delta", 0.0)
+    if (isinstance(min_delta, bool) or not isinstance(min_delta, (int, float))
+            or not math.isfinite(min_delta) or min_delta < 0):
+        raise ValueError("Evaluation metric min_delta must be a nonnegative finite number")
+    metric["min_delta"] = float(min_delta)
+

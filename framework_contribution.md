@@ -2,7 +2,7 @@
 
 ## 一、贡献定位与范围
 
-本项目基于 **openJiuwen** `AgentRail` 扩展机制与 **JiuwenSwarm** Harness 架构（基准源码提交：`f0a69728c96b5961d993449f1a901cbd2f4dac5b`），开发并验证了 **3 项可复用 Harness Rail 组件 + 1 套原生 JiuwenSwarm 科研 Team Skill + 完整离线契约测试套件**，以源码、文档、统一补丁（`output/framework_contribution.patch`）及本地扁平副本（`upstream_jiuwen_rails/`）形式一并交付。
+本项目基于 **openJiuwen** `AgentRail` 扩展机制与 **JiuwenSwarm** Harness 架构（基准源码提交：`f0a69728c96b5961d993449f1a901cbd2f4dac5b`），开发并验证了 **3 项可复用 Harness Rail 组件 + 5 份阶段科研技能文档（`sci_skills/`，上游 `swarm-skill` 待 PR 补充）+ 完整离线契约测试套件**，以源码、文档、统一补丁（`output/framework_contribution.patch`）及本地扁平副本（`upstream_jiuwen_rails/`）形式一并交付。
 
 > **状态声明**：目前尚未向 `openJiuwen/jiuwenswarm` 上游仓库正式提交合并 PR（下方第五节已附好可直接提交的 PR 模板与核验命令）。我们如实说明本地适配边界，不宣称已被上游合并。
 
@@ -18,14 +18,17 @@
 | **`versioned_memory.py` & `rails/versioned_memory_rail.py`** | 新增双时间结构化记忆存储 `VersionedMemoryStore`、7 策略选择器 `select_records` 与 `VersionedMemoryRail` | 引入 `valid_at` / `observed_at` 双截止过滤、删除墓碑（tombstone）保留与同最大 `valid_at` 原子冲突组打包，避免迟到旧事实覆盖新事实或截断擦除冲突。仅面向结构化记录，不含自由文本抽取或分布式并发事务。 |
 | **`rails/frozen_messages_rail.py`** | 新增精确消息传输与单次调用护栏 `FrozenMessagesRail` | 在传输前通过 `_CheckedModel` 与 `_FrozenContext` 校验实际发往模型的消息与预备消息逐字一致，禁止未授权工具与二次调用，响应返回立即触发同步回调保存可计费证据。已移除早期全局 `logging.disable(logging.CRITICAL)` 副作用。 |
 | **`rails/__init__.py`** | 导出 `ContextBudgetRail`、`FrozenMessagesRail`、`VersionedMemoryRail` | 修复此前遗漏 `FrozenMessagesRail` 导出的问题，三类 Rail 均可通过标准 `jiuwenswarm.agents.harness.common.rails` 导入。 |
-| **`docs/frozen_messages_rail.md` & `docs/versioned_memory.md`** | 补充两份独立组件设计文档与使用示例 | 明确接口参数、策略语义、版本约束与离线测试命令。 |
+| **`upstream_jiuwen_rails/frozen_messages_rail.md` & `upstream_jiuwen_rails/versioned_memory.md`** | 补充两份独立组件设计文档与使用示例 | 明确接口参数、策略语义、版本约束与离线测试命令。 |
 
 ---
 
 ## 三、JiuwenSwarm 原生科研 Skill 贡献
 
-* **`skills/jiuwenswarm-paper-agent/SKILL.md`**：符合 `kind: swarm-skill` 规范的多智能体科研论文生成技能定义，编排 Leader（`research_orchestrator`）与 4 类专职 Teammate（文献、实验、写作、冷审），显式声明三类 Rail 挂载与预算/质检约束。
-* **`skills/jiuwenswarm-paper-agent/config/team_config.yaml`**：面向 JiuwenSwarm `modes.team` 的团队配置模板（仅引用环境变量 `${API_KEY}`，不含明文密钥）。
+* **`sci_skills/` 下的 5 份技能内容**：`ideation_and_novelty.md`、`bfts_experiment_manager.md`、
+  `iclr_peer_review.md`、`iclr_writeup.md`、`ablation_and_plotting.md`，
+  由 `sci_agent/skills.py` 按阶段加载。
+* **上游 `swarm-skill` 形态定义与团队配置**：尚未随本仓提交；
+  待 PR 时按 `kind: swarm-skill` 规范补充，本文不虚构不存在的路径。
 
 ---
 
@@ -34,14 +37,14 @@
 ### 1. 校验补丁语法与上游应用
 ```bash
 git apply --stat output/framework_contribution.patch
-python scripts/prepare_upstream.py
+# 本仓 upstream/ 是基准提交 f0a6972 的上游工作树，可在其中校验补丁可应用性
+git -C upstream apply --check ../output/framework_contribution.patch
 ```
 
 ### 2. 运行离线框架与系统测试套件（零费用、零网络）
 ```bash
-python -m pytest -m "offline_core or e2e_offline" -q --tb=short
-python -m unittest discover -s tests -p "test_versioned_memory.py" -v
-python -m unittest discover -s tests -p "test_baseline.py" -v
+python -m pytest sci_tests -q --tb=short
+python -m sci_agent doctor
 ```
 
 ---
@@ -53,8 +56,8 @@ python -m unittest discover -s tests -p "test_baseline.py" -v
 1. **向 `openJiuwen/jiuwenswarm` 提交 PR**：
    * Fork `https://atomgit.com/openJiuwen/jiuwenswarm`（或 GitHub 镜像 `openJiuwen-ai/jiuwenswarm`）；
    * 切出新分支：`git checkout -b feat/research-harness-rails`；
-   * 应用本仓干净补丁：`git apply /path/to/JiuwenSwarmPaperAgent/output/framework_contribution.patch`；
-   * 附上对应单测 `tests/test_versioned_memory.py`、`tests/test_baseline.py`、`tests/test_agent_invocation.py`；
+   * 应用本仓干净补丁（补丁文件相对本仓根目录为 `output/framework_contribution.patch`，在上游 fork 工作区执行时请替换为本仓的绝对路径）：`git apply <本仓绝对路径>/output/framework_contribution.patch`；
+   * 附上补丁对应的组件单测（随 PR 一并提交；本仓不虚构未存在的 `tests/` 路径）；
    * PR 标题建议：`feat(harness): add opt-in ContextBudgetRail, VersionedMemoryRail, and FrozenMessagesRail for auditable research agents`；
    * 提交后将 PR URL 填入下方：
      * **上游 PR 链接**：`[待队长提交后填写实际 PR URL]`

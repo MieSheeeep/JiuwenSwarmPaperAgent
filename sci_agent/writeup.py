@@ -24,6 +24,10 @@ TEX_ESCAPES = {
     "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$",
     "&": r"\&", "%": r"\%", "#": r"\#", "_": r"\_",
     "^": r"\textasciicircum{}", "~": r"\textasciitilde{}",
+    "≥": r"$\geq$", "≤": r"$\leq$", "±": r"$\pm$", "×": r"$\times$",
+    "÷": r"$\div$", "≈": r"$\approx$", "≠": r"$\neq$", "→": r"$\rightarrow$",
+    "←": r"$\leftarrow$", "↔": r"$\leftrightarrow$", "∞": r"$\infty$",
+    "—": r"---", "–": r"--",
 }
 
 
@@ -72,7 +76,7 @@ class WriteupAgent:
                                              encoding="utf-8", newline="\n")
         return manuscript
 
-    def refine(self, manuscript, weaknesses):
+    def refine(self, manuscript, weaknesses, *, round_number=1):
         before = self.sections.copy()
         skill = self.skills.load("revise_section", "iclr_writeup")
         for name in SECTIONS:
@@ -82,11 +86,15 @@ class WriteupAgent:
                                                     text=before[name], findings=findings)
         revised = self._export()
         changed = [name for name in SECTIONS if before[name] != self.sections[name]]
-        (self.root / "review/draft.md").write_text(manuscript, encoding="utf-8", newline="\n")
-        dump(self.root / "review/revision_diff.json", {
+        review = self.root / "review"
+        review.mkdir(parents=True, exist_ok=True)
+        suffix = "" if round_number == 1 else f"_v{round_number}"
+        draft_name = f"draft{suffix}.md"
+        (review / draft_name).write_text(manuscript, encoding="utf-8", newline="\n")
+        dump(review / f"revision_diff{suffix}.json", {
             "before_sha256": hashlib.sha256(manuscript.encode("utf-8")).hexdigest(),
             "after_sha256": hashlib.sha256(revised.encode("utf-8")).hexdigest(),
-            "changed_sections": changed, "diff": diff(manuscript, revised, "review/draft.md", "paper.md"),
+            "changed_sections": changed, "diff": diff(manuscript, revised, f"review/{draft_name}", "paper.md"),
             "section_diffs": {name: diff(before[name], self.sections[name], "draft", "revision")
                               for name in changed},
         })
@@ -95,12 +103,21 @@ class WriteupAgent:
     def compile(self, enabled, timeout):
         status = {"status": "disabled", "repairs": 0}
         if enabled:
-            engine, bibtex = shutil.which("pdflatex"), shutil.which("bibtex")
+            source = self.root / "paper.tex"
+            text = source.read_text(encoding="utf-8") if source.is_file() else ""
+            has_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text))
+            xelatex, pdflatex = shutil.which("xelatex"), shutil.which("pdflatex")
+            bibtex = shutil.which("bibtex")
+            engine = xelatex if has_cjk and xelatex else pdflatex
             if engine and bibtex:
                 status = self._compile(engine, bibtex, timeout)
             else:
-                status.update(status="tool_unavailable", missing=[name for name, path in
-                              (("pdflatex", engine), ("bibtex", bibtex)) if not path])
+                missing = []
+                if not engine:
+                    missing.append("xelatex/pdflatex" if has_cjk else "pdflatex")
+                if not bibtex:
+                    missing.append("bibtex")
+                status.update(status="tool_unavailable", missing=missing)
         dump(self.root / "pdf_status.json", status)
         return status
 
