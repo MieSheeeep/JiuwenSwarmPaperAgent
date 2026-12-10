@@ -2,6 +2,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -93,6 +94,8 @@ def _decode(value):
 def execute(script, output, timeout, *, expected_metric=None, final_stage=True):
     """Run one attempt in its own working directory and check its artifact contract."""
     output = output.resolve()
+    if output.exists():
+        shutil.rmtree(output)
     output.mkdir(parents=True)
     mpl_dir = output / "mpl"
     mpl_dir.mkdir(parents=True, exist_ok=True)
