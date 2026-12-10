@@ -50,6 +50,8 @@
 - Avoid trivial benchmark ceiling saturation: calibrate difficulty, budget pressure, and noise so
   the initial baseline sits in an informative non-saturated range (e.g., 0.40-0.80 for [0, 1]
   metrics, never >= 0.98) rather than maxing out at 1.0.
+- Do not use degenerate ratio metrics (such as score divided by token count) where a trivial
+  near-zero-token baseline wins artificially; evaluate quality under a fixed resource budget.
 - Record null and negative results instead of hiding them.
 - Choose the first working prototype once the initial drafts have executed.
 

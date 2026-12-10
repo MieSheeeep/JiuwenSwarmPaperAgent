@@ -163,11 +163,25 @@ class ExperimentManager:
                     self.tree.save()
                     raise RuntimeError(f"{stage} pruned by probe no_go. See bfts_tree.json.")
                 if answer.get("action") == "stop_stage":
-                    if action == "improve":
+                    can_stop = action == "improve"
+                    if can_stop and stage == "creative_research":
+                        cur_best = search.best()
+                        min_delta = float(idea["evaluation_metric"].get("min_delta", 0.0) or 0.0)
+                        if cur_best is None:
+                            can_stop = False
+                        else:
+                            cur_gain = self._gain(cur_best)
+                            can_stop = cur_gain >= min_delta if min_delta > 0 else cur_gain > 0
+                    if can_stop:
                         reason = "stop_stage"
                         break
-                    answer = self.llm.complete("experiment_" + action,
-                                               skill + "\nThis step requires executable code.", payload)
+                    hint = (
+                        "\nCannot stop_stage yet: current creative_research gain has not met min_delta. "
+                        "Use remaining budget to generate executable improved code that beats the tuned baseline."
+                        if stage == "creative_research" and action == "improve"
+                        else "\nThis step requires executable code."
+                    )
+                    answer = self.llm.complete("experiment_" + action, skill + hint, payload)
                 node = self.tree.add(stage, action, parent, answer.get("rationale", ""))
                 self._execute(node, answer.get("code"), metric)
                 if probe == "pivot":
