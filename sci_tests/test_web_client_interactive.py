@@ -173,8 +173,136 @@ def test_page_contains_brief_form_and_search_tree_preview():
     html = Path(web.__file__).read_text(encoding="utf-8")
     for anchor in ('name="agent_axis"', 'name="language"', 'name="budget_preset"',
                    'name="extra_requirements"', "search_tree.png", "print-paper",
-                   'name="compile_pdf"'):
+                   'name="compile_pdf"', 'name="selection_policy"',
+                   'name="bfts_creative_research_max_steps"',
+                   'name="papers_per_source"', 'name="pdf_fulltext_limit"',
+                   'name="pdf_excerpt_chars"', 'name="experiment_timeout"',
+                   'name="review_ensemble_round2"'):
         assert anchor in html, anchor
+
+
+def test_presets_endpoint_and_custom_hyperparams_persisted(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+
+    from sci_agent.control import BUDGET_PRESETS, apply_preset
+
+    launched = []
+    monkeypatch.setattr(web, "launch", lambda output, mode, topic, live_arxiv: launched.append(output.name))
+
+    def total_steps(preset_name):
+        return sum(stage["max_steps"] for stage in BUDGET_PRESETS[preset_name]["stage_budgets"].values())
+
+    assert total_steps("quick") < total_steps("standard") < total_steps("deep")
+
+    with console(tmp_path) as (opener, base):
+        with opener.open(base + "/api/presets", timeout=8) as response:
+            presets = json.load(response)
+        assert set(presets) == {"quick", "standard", "deep"}
+        assert presets["deep"]["stage_budgets"]["creative_research"]["max_steps"] == 10
+
+        custom_budgets = {
+            "initial_impl": {"max_steps": 6, "num_drafts": 2, "max_debug_depth": 2},
+            "baseline_tuning": {"max_steps": 7, "num_drafts": 3, "max_debug_depth": 2},
+            "creative_research": {"max_steps": 9, "num_drafts": 4, "max_debug_depth": 3},
+            "ablation_and_plotting": {"max_steps": 5, "num_drafts": 2, "max_debug_depth": 2},
+        }
+        with post(opener, base + "/api/runs", {
+            "mode": "offline",
+            "topic": "Custom BFTS hyperparameters test",
+            "brief": {
+                "budget_preset": "standard",
+                "stage_budgets": custom_budgets,
+                "selection_policy": "ucb_explore",
+                "papers_per_source": 16,
+                "pdf_fulltext_limit": 10,
+                "pdf_excerpt_chars": 10000,
+                "experiment_timeout": 240,
+                "max_llm_calls": 180,
+                "max_total_tokens": 3000000,
+                "review_ensemble_round2": True,
+            },
+        }) as response:
+            assert response.status == 202
+            run_id = json.load(response)["id"]
+
+        run_dir = tmp_path / run_id
+        saved_budgets = json.loads((run_dir / "stage_budgets.json").read_text(encoding="utf-8"))
+        assert saved_budgets == custom_budgets
+        # apply_preset must NOT overwrite existing custom stage_budgets.json
+        apply_preset(run_dir, "quick")
+        assert json.loads((run_dir / "stage_budgets.json").read_text(encoding="utf-8")) == custom_budgets
+
+        with opener.open(base + f"/api/runs/{run_id}", timeout=8) as response:
+            detail = json.load(response)
+        assert detail["stage_budgets"] == custom_budgets
+        assert detail["brief"]["selection_policy"] == "ucb_explore"
+        assert detail["brief"]["papers_per_source"] == 16
+        assert detail["brief"]["experiment_timeout"] == 240
+
+        bad_budgets = {**custom_budgets, "creative_research": {"max_steps": 2, "num_drafts": 5, "max_debug_depth": 1}}
+        with pytest.raises(HTTPError) as exc_info:
+            post(opener, base + "/api/runs", {
+                "mode": "offline",
+                "topic": "Invalid budgets",
+                "brief": {"stage_budgets": bad_budgets},
+            })
+        assert exc_info.value.code == 400
+
+
+def test_bfts_ucb_explore_and_visual_review_feedback(tmp_path):
+    from sci_agent.bfts import BestFirstTreeSearch, StageBudget
+    from sci_agent.reviewer import ReviewerAgent
+    from sci_agent.skills import Skills
+    from sci_agent.tree import SolutionTree
+
+    tree = SolutionTree(tmp_path / "ucb")
+    n1 = tree.add("creative_research", "draft", None, "draft1")
+    n1.status = "ok"
+    n1.primary_metric = {"name": "acc", "direction": "max", "value": 0.80}
+    n2 = tree.add("creative_research", "draft", None, "draft2")
+    n2.status = "ok"
+    n2.primary_metric = {"name": "acc", "direction": "max", "value": 0.78}
+    # Expand n1 multiple times so n2 has higher UCB exploration bonus
+    for idx in range(4):
+        child = tree.add("creative_research", "improve", n1, f"imp{idx}")
+        child.status = "ok"
+        child.primary_metric = {"name": "acc", "direction": "max", "value": 0.75}
+    budget = StageBudget(max_steps=8, num_drafts=2, max_debug_depth=2)
+    greedy = BestFirstTreeSearch(tree, "creative_research", budget, selection_policy="best_first")
+    ucb = BestFirstTreeSearch(tree, "creative_research", budget, selection_policy="ucb_explore")
+    assert greedy.select()[1].node_id == n1.node_id
+    assert ucb.select()[1].node_id == n2.node_id
+
+    class _VisualEnsembleLLM:
+        def __init__(self):
+            self.stages = []
+
+        def complete(self, stage, skill, payload):
+            self.stages.append(stage)
+            if stage == "meta_review":
+                return {"Decision": "Accept"}
+            return {
+                "scores": {"Originality": 3, "Quality": 3, "Clarity": 3, "Significance": 3, "Overall": 6, "Confidence": 4},
+                "Strengths": ["Clear protocol."],
+                "Questions": ["Any ablations?"],
+                "Weaknesses": [{"section": "Method", "issue": "Minor notation", "recommendation": "Clarify"}],
+                "Decision": "Accept",
+            }
+
+        def review_figures(self, paths):
+            return {"status": "ok", "findings": [
+                {"figure": "fig1.png", "issue": "Legend overlaps bars", "recommendation": "Move legend outside"}
+            ]}
+
+    llm = _VisualEnsembleLLM()
+    rev_dir = tmp_path / "rev"
+    rev_dir.mkdir()
+    reviewer = ReviewerAgent(llm, Skills(rev_dir), rev_dir)
+    r1 = reviewer.review("paper", [], {}, ["figures/fig1.png"], round_number=1)
+    assert any(item.get("source") == "visual_review" and "fig1.png" in item["issue"] for item in r1["Weaknesses"])
+    r2 = reviewer.review("paper v2", [], {}, ["figures/fig1.png"], round_number=2, ensemble=True)
+    assert len(r2["panel"]) == 3
+    assert "cold_review_methodology" in llm.stages and "meta_review" in llm.stages
 
 
 def test_stream_failure_falls_back_to_json(tmp_path, monkeypatch):

@@ -7,7 +7,7 @@ from pathlib import Path
 class Config:
     topic: str = ""
     mode: str = "offline"
-    timeout: int = 90
+    timeout: int = 180
     api_key: str = ""
     api_base_url: str = "https://api.openai.com/v1"
     model_name: str = ""

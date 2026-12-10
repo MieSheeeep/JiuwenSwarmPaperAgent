@@ -103,7 +103,8 @@ def test_offline_pipeline_and_review_isolation(tmp_path):
     root = tmp_path / "offline"
     summary = ResearchOrchestrator(Config(topic=TOPIC), root, Instrumented()).run()
     assert summary["status"] == "complete" and summary["pdf_status"]["status"] == "disabled"
-    assert len(reviews) == 4 and reviews[:3] == [reviews[0]] * 3 and reviews[0] != reviews[3]
+    assert (len(reviews) == 6 and reviews[:3] == [reviews[0]] * 3
+            and reviews[3:] == [reviews[3]] * 3 and reviews[0] != reviews[3])
     verify_run(root)
 
 
@@ -152,8 +153,8 @@ def test_live_transport_drives_entire_pipeline(monkeypatch, tmp_path):
         assert event["rail_guard"] == {key: value for key, value in after.items() if key != "phase"}
     assert "test-token" not in str(events)
     reviews = [payload for stage, payload in requests if stage.startswith("cold_review")]
-    assert len(reviews) == 4
-    assert sum(stage == "meta_review" for stage, _ in requests) == 1
+    assert len(reviews) == 6
+    assert sum(stage == "meta_review" for stage, _ in requests) == 2
     assert all(set(payload) == {"paper", "papers", "results", "figures"} for payload in reviews)
 
 

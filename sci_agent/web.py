@@ -17,7 +17,9 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from .context_budget import contains_cjk
-from .control import LEGACY_STAGES, STAGE_TO_START, add_supplement, write_control
+from .control import (BUDGET_PRESETS as PRESET_CONFIGS, LEGACY_STAGES, STAGE_ORDER,
+                      STAGE_TO_START, add_supplement, validate_hyperparams,
+                      write_control, write_json)
 from .events import read_events
 from .tree import dump
 
@@ -96,6 +98,11 @@ def details(run):
             if isinstance(paper, dict):
                 paper.setdefault("reading_scope", "abstract")
     review = read("literature/review.json")
+    brief = read("brief.json", {}) or {}
+    preset_name = str(brief.get("budget_preset") or "standard")
+    stage_budgets = (read("stage_budgets.json")
+                     or brief.get("stage_budgets")
+                     or PRESET_CONFIGS.get(preset_name, PRESET_CONFIGS["standard"])["stage_budgets"])
     return {
         "id": run.name,
         "summary": read("run_summary.json", {"status": "starting"}),
@@ -108,7 +115,8 @@ def details(run):
         "literature_filter": read("literature/filtered.json"),
         "method_spec": read("method_spec.json"),
         "analysis": read("analysis.json"),
-        "brief": read("brief.json", {}),
+        "brief": brief,
+        "stage_budgets": stage_budgets,
         "revisions": read("revisions.json", []),
         "progress": spent_usage(run),
         "tree": tree,
@@ -347,6 +355,8 @@ def make_server(runs_dir, port=8765):
                 return self.reply(200, [summary for _, summary in sorted(runs, key=lambda item: item[0], reverse=True)])
             if route == "/api/settings":
                 return self.reply(200, masked_settings())
+            if route == "/api/presets":
+                return self.reply(200, PRESET_CONFIGS)
             parts = route.strip("/").split("/")
             if parts[:2] == ["api", "runs"] and len(parts) in {3, 4, 5}:
                 run = run_path(root, parts[2])
@@ -511,6 +521,13 @@ def make_server(runs_dir, port=8765):
             language = brief_request.get("language")
             if language not in {"zh", "en"}:
                 language = "zh" if contains_cjk(topic) else "en"
+            try:
+                hyperparams = validate_hyperparams(brief_request)
+            except ValueError as exc:
+                return self.reply(400, {"error": str(exc)})
+            preset_name = brief_request.get("budget_preset", "standard")
+            if preset_name not in BUDGET_PRESETS:
+                return self.reply(400, {"error": "未知预算档位"})
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             output = root / f"{mode}-{stamp}-{uuid4().hex[:8]}"
             output.mkdir()
@@ -520,11 +537,14 @@ def make_server(runs_dir, port=8765):
                      "language": language,
                      "literature_sources": sources,
                      "extra_requirements": brief_request.get("extra_requirements", ""),
-                     "budget_preset": brief_request.get("budget_preset", "standard"),
+                     "budget_preset": preset_name,
                      "compile_pdf": bool(brief_request.get("compile_pdf", False)),
-                     "supplements": []}
+                     "supplements": [],
+                     **hyperparams}
             (output / "brief.json").write_text(
                 json.dumps(brief, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            if hyperparams.get("stage_budgets"):
+                write_json(output / "stage_budgets.json", hyperparams["stage_budgets"])
             literature_content = brief_request.get("literature_content")
             if literature_content:
                 text = (literature_content if isinstance(literature_content, str)
@@ -787,6 +807,14 @@ article p { white-space: pre-line; }
 .scope.full { background: #e3f4e6; color: #1c6b32; }
 .scope.abstract { background: #ececec; color: #555; }
 .zoomable { max-width: 100%; cursor: zoom-in; }
+.hp-box { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; background: var(--wash); }
+.hp-box summary { cursor: pointer; font-weight: 600; color: var(--accent-dark); }
+.hp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 10px; }
+.hp-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: var(--surface); font-size: 13px; }
+.hp-table th, .hp-table td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+.hp-table input[type="number"] { width: 72px; padding: 4px 6px; }
+.hp-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 8px; font-size: 13px; }
+.hp-chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -820,11 +848,75 @@ article p { white-space: pre-line; }
     </label>
     <label>预算档位
       <select id="budget" name="budget_preset">
-        <option value="quick">快速（50 次 / 60 万 Token）</option>
-        <option value="standard" selected>标准（70 次 / 120 万 Token）</option>
-        <option value="deep">深度（100 次 / 250 万 Token）</option>
+        <option value="quick">快速（9 节点 · 60 次 / 80 万 Token）</option>
+        <option value="standard" selected>标准（20 节点 · 120 次 / 200 万 Token）</option>
+        <option value="deep">深度广搜（30 节点 · 220 次 / 450 万 Token）</option>
       </select>
     </label>
+    <details id="hyperparams-box" class="hp-box">
+      <summary>高级科研与 BFTS 树搜索超参数（默认随档位填充，可按需微调） · 当前总节点上限：<strong id="bfts-total-nodes">20</strong> 个</summary>
+      <table class="hp-table" aria-label="BFTS 四子阶段超参数">
+        <thead>
+          <tr><th>BFTS 子阶段</th><th>最大扩展步数 (max_steps)</th><th>并行草稿数 (num_drafts)</th><th>最大调试深度 (max_debug_depth)</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>2.1 初始实现 (initial_impl)</td>
+            <td><input type="number" id="hp-initial_impl-max_steps" name="bfts_initial_impl_max_steps" min="1" max="30" value="5"></td>
+            <td><input type="number" id="hp-initial_impl-num_drafts" name="bfts_initial_impl_num_drafts" min="1" max="10" value="1"></td>
+            <td><input type="number" id="hp-initial_impl-max_debug_depth" name="bfts_initial_impl_max_debug_depth" min="0" max="6" value="2"></td>
+          </tr>
+          <tr>
+            <td>2.2 基线调优 (baseline_tuning)</td>
+            <td><input type="number" id="hp-baseline_tuning-max_steps" name="bfts_baseline_tuning_max_steps" min="1" max="30" value="5"></td>
+            <td><input type="number" id="hp-baseline_tuning-num_drafts" name="bfts_baseline_tuning_num_drafts" min="1" max="10" value="2"></td>
+            <td><input type="number" id="hp-baseline_tuning-max_debug_depth" name="bfts_baseline_tuning_max_debug_depth" min="0" max="6" value="2"></td>
+          </tr>
+          <tr>
+            <td>2.3 创新探索 (creative_research)</td>
+            <td><input type="number" id="hp-creative_research-max_steps" name="bfts_creative_research_max_steps" min="1" max="30" value="6"></td>
+            <td><input type="number" id="hp-creative_research-num_drafts" name="bfts_creative_research_num_drafts" min="1" max="10" value="3"></td>
+            <td><input type="number" id="hp-creative_research-max_debug_depth" name="bfts_creative_research_max_debug_depth" min="0" max="6" value="2"></td>
+          </tr>
+          <tr>
+            <td>2.4 消融与绘图 (ablation_and_plotting)</td>
+            <td><input type="number" id="hp-ablation_and_plotting-max_steps" name="bfts_ablation_and_plotting_max_steps" min="1" max="30" value="4"></td>
+            <td><input type="number" id="hp-ablation_and_plotting-num_drafts" name="bfts_ablation_and_plotting_num_drafts" min="1" max="10" value="1"></td>
+            <td><input type="number" id="hp-ablation_and_plotting-max_debug_depth" name="bfts_ablation_and_plotting_max_debug_depth" min="0" max="6" value="2"></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="hp-grid">
+        <label>BFTS 节点选择策略
+          <select id="hp-selection-policy" name="selection_policy">
+            <option value="best_first" selected>最优优先 (Best-First · 原论文默认)</option>
+            <option value="ucb_explore">UCB 探索-利用 (防局部早熟)</option>
+          </select>
+        </label>
+        <label>每源文献检索篇数 (8-25)
+          <input type="number" id="hp-papers-per-source" name="papers_per_source" min="8" max="25" value="12">
+        </label>
+        <label>PDF 全文精读篇数 (0-20)
+          <input type="number" id="hp-pdf-fulltext-limit" name="pdf_fulltext_limit" min="0" max="20" value="8">
+        </label>
+        <label>PDF 正文摘录字数 (1000-30000)
+          <input type="number" id="hp-pdf-excerpt-chars" name="pdf_excerpt_chars" min="1000" max="30000" step="500" value="8000">
+        </label>
+        <label>单实验超时秒数 (30-1800)
+          <input type="number" id="hp-experiment-timeout" name="experiment_timeout" min="30" max="1800" step="30" value="180">
+        </label>
+        <label>LLM 调用上限 (10-1000)
+          <input type="number" id="hp-max-llm-calls" name="max_llm_calls" min="10" max="1000" step="10" value="120">
+        </label>
+        <label>Token 总上限 (5万-5000万)
+          <input type="number" id="hp-max-total-tokens" name="max_total_tokens" min="50000" max="50000000" step="100000" value="2000000">
+        </label>
+      </div>
+      <div class="hp-bar">
+        <label class="check"><input type="checkbox" id="hp-review-ensemble-r2" name="review_ensemble_round2" checked> 复审同样启用三视角集成 + 元审稿</label>
+        <button id="hp-reset-preset" type="button">按当前档位重置超参数</button>
+      </div>
+    </details>
     <label class="topic">详细需求与偏好
       <textarea id="extra" name="extra_requirements" rows="3"
         placeholder="重点对比某基线、侧重低延迟、必须包含消融、偏好英文术语等"></textarea>
@@ -901,6 +993,7 @@ article p { white-space: pre-line; }
   </section>
   <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0" hidden>
     <div class="heading"><h2>四阶段实验进化树</h2><p id="champion" class="source muted"></p></div>
+    <div id="bfts-config-summary" class="hp-bar muted"></div>
     <div id="stage-tree" class="stage-grid"></div>
     <div class="split">
       <div class="card">
@@ -1548,6 +1641,25 @@ function render(data, path) {
     collapsible("查看文献检索轮次", record({rounds: search.rounds}))
   ] : []));
   showNode(data);
+  const hpBar = byId("bfts-config-summary");
+  if (hpBar) {
+    const sb = data.stage_budgets || {};
+    const brief = data.brief || {};
+    const policy = brief.selection_policy === "ucb_explore" ? "UCB 探索-利用" : "Best-First 最优优先";
+    const stageTags = [
+      ["initial_impl", "2.1 初始"], ["baseline_tuning", "2.2 基线"],
+      ["creative_research", "2.3 创新"], ["ablation_and_plotting", "2.4 消融"],
+    ].map(([key, label]) => {
+      const cfg = sb[key];
+      return cfg ? node("span", `${label}: ${cfg.max_steps}步/${cfg.num_drafts}稿/调试${cfg.max_debug_depth}`, "hp-chip") : null;
+    }).filter(Boolean);
+    const totalSteps = Object.values(sb).reduce((acc, item) => acc + Number(item?.max_steps || 0), 0);
+    hpBar.replaceChildren(
+      node("span", `策略: ${policy}`, "hp-chip"),
+      ...(totalSteps ? [node("span", `总节点上限: ${totalSteps}`, "hp-chip")] : []),
+      ...stageTags
+    );
+  }
   showResults(data, path);
   showPaper(data, path);
   showReview(data);
@@ -1605,6 +1717,90 @@ byId("mode").onchange = () => {
   updateSourceAvailability();
   updateLanguageHint();
 };
+const STAGE_KEYS = ["initial_impl", "baseline_tuning", "creative_research", "ablation_and_plotting"];
+let PRESETS = {
+  quick: {
+    max_llm_calls: 60, max_total_tokens: 800000, experiment_timeout: 90,
+    papers_per_source: 10, pdf_fulltext_limit: 3, pdf_excerpt_chars: 4000,
+    selection_policy: "best_first", review_ensemble_round2: true,
+    stage_budgets: {
+      initial_impl: {max_steps: 3, num_drafts: 1, max_debug_depth: 1},
+      baseline_tuning: {max_steps: 2, num_drafts: 1, max_debug_depth: 1},
+      creative_research: {max_steps: 2, num_drafts: 1, max_debug_depth: 1},
+      ablation_and_plotting: {max_steps: 2, num_drafts: 1, max_debug_depth: 1},
+    },
+  },
+  standard: {
+    max_llm_calls: 120, max_total_tokens: 2000000, experiment_timeout: 180,
+    papers_per_source: 12, pdf_fulltext_limit: 8, pdf_excerpt_chars: 8000,
+    selection_policy: "best_first", review_ensemble_round2: true,
+    stage_budgets: {
+      initial_impl: {max_steps: 5, num_drafts: 1, max_debug_depth: 2},
+      baseline_tuning: {max_steps: 5, num_drafts: 2, max_debug_depth: 2},
+      creative_research: {max_steps: 6, num_drafts: 3, max_debug_depth: 2},
+      ablation_and_plotting: {max_steps: 4, num_drafts: 1, max_debug_depth: 2},
+    },
+  },
+  deep: {
+    max_llm_calls: 220, max_total_tokens: 4500000, experiment_timeout: 300,
+    papers_per_source: 18, pdf_fulltext_limit: 12, pdf_excerpt_chars: 12000,
+    selection_policy: "best_first", review_ensemble_round2: true,
+    stage_budgets: {
+      initial_impl: {max_steps: 6, num_drafts: 2, max_debug_depth: 3},
+      baseline_tuning: {max_steps: 8, num_drafts: 3, max_debug_depth: 3},
+      creative_research: {max_steps: 10, num_drafts: 4, max_debug_depth: 3},
+      ablation_and_plotting: {max_steps: 6, num_drafts: 2, max_debug_depth: 2},
+    },
+  },
+};
+function updateTotalNodes() {
+  const total = STAGE_KEYS.reduce((sum, key) => sum + (parseInt(byId(`hp-${key}-max_steps`).value, 10) || 0), 0);
+  byId("bfts-total-nodes").textContent = String(total);
+}
+function applyPresetToForm(name) {
+  const preset = PRESETS[name] || PRESETS.standard;
+  for (const key of STAGE_KEYS) {
+    const cfg = preset.stage_budgets[key];
+    byId(`hp-${key}-max_steps`).value = cfg.max_steps;
+    byId(`hp-${key}-num_drafts`).value = cfg.num_drafts;
+    byId(`hp-${key}-max_debug_depth`).value = cfg.max_debug_depth;
+  }
+  byId("hp-selection-policy").value = preset.selection_policy || "best_first";
+  byId("hp-papers-per-source").value = preset.papers_per_source;
+  byId("hp-pdf-fulltext-limit").value = preset.pdf_fulltext_limit;
+  byId("hp-pdf-excerpt-chars").value = preset.pdf_excerpt_chars;
+  byId("hp-experiment-timeout").value = preset.experiment_timeout;
+  byId("hp-max-llm-calls").value = preset.max_llm_calls;
+  byId("hp-max-total-tokens").value = preset.max_total_tokens;
+  byId("hp-review-ensemble-r2").checked = preset.review_ensemble_round2 !== false;
+  updateTotalNodes();
+}
+function collectHyperparams() {
+  const stage_budgets = {};
+  for (const key of STAGE_KEYS) {
+    stage_budgets[key] = {
+      max_steps: parseInt(byId(`hp-${key}-max_steps`).value, 10),
+      num_drafts: parseInt(byId(`hp-${key}-num_drafts`).value, 10),
+      max_debug_depth: parseInt(byId(`hp-${key}-max_debug_depth`).value, 10),
+    };
+  }
+  return {
+    stage_budgets,
+    selection_policy: byId("hp-selection-policy").value,
+    papers_per_source: parseInt(byId("hp-papers-per-source").value, 10),
+    pdf_fulltext_limit: parseInt(byId("hp-pdf-fulltext-limit").value, 10),
+    pdf_excerpt_chars: parseInt(byId("hp-pdf-excerpt-chars").value, 10),
+    experiment_timeout: parseInt(byId("hp-experiment-timeout").value, 10),
+    max_llm_calls: parseInt(byId("hp-max-llm-calls").value, 10),
+    max_total_tokens: parseInt(byId("hp-max-total-tokens").value, 10),
+    review_ensemble_round2: byId("hp-review-ensemble-r2").checked,
+  };
+}
+byId("budget").addEventListener("change", () => applyPresetToForm(byId("budget").value));
+byId("hp-reset-preset").onclick = () => applyPresetToForm(byId("budget").value);
+for (const key of STAGE_KEYS) {
+  byId(`hp-${key}-max_steps`).addEventListener("input", updateTotalNodes);
+}
 byId("run").onsubmit = async event => {
   event.preventDefault();
   const button = byId("start");
@@ -1627,6 +1823,7 @@ byId("run").onsubmit = async event => {
         compile_pdf: byId("compile-pdf").checked,
         literature_content: literatureContent || undefined,
         literature_name: file ? file.name : undefined,
+        ...collectHyperparams(),
       },
     };
     const data = await request("/api/runs", {
@@ -1645,7 +1842,15 @@ byId("run").onsubmit = async event => {
 byId("print-paper").onclick = () => window.print();
 updateSourceAvailability();
 updateLanguageHint();
+applyPresetToForm(byId("budget").value);
 (async () => {
+  try {
+    const remotePresets = await request("/api/presets");
+    if (remotePresets && remotePresets.standard) {
+      PRESETS = remotePresets;
+      applyPresetToForm(byId("budget").value);
+    }
+  } catch (error) { /* keep embedded defaults */ }
   try {
     const data = await request("/api/settings");
     const available = Object.values(data.doctor?.latex_tools || {}).some(Boolean);

@@ -6,7 +6,8 @@ from .analysis import analyze_results
 from .bfts import ExperimentManager, load_budgets
 from .context_budget import resolve_language
 from .control import (LEGACY_STAGES, STAGE_TO_START, RunCancelled, RunPaused,
-                      apply_preset, brief_payload, check_control, load_brief, save_brief)
+                      apply_preset, brief_payload, check_control, load_brief,
+                      save_brief, validate_stage_budgets, write_json)
 from .events import EventBus, STAGE_PROGRESS
 from .ideation import IdeationAgent
 from .literature import filter_literature, review_literature
@@ -62,11 +63,42 @@ class ResearchOrchestrator:
         if not brief.get("topic"):
             brief["topic"] = topic
         save_brief(self.output, brief)
+        custom_budgets = brief.get("stage_budgets")
+        budget_file = self.output / "stage_budgets.json"
+        if custom_budgets and not budget_file.is_file():
+            write_json(budget_file, validate_stage_budgets(custom_budgets))
         preset = apply_preset(self.output, brief.get("budget_preset", "standard"))
+        resolved_calls = (self.config.max_llm_calls if self.config.max_llm_calls is not None
+                          else (brief.get("max_llm_calls") if brief.get("max_llm_calls") is not None
+                                else preset["max_llm_calls"]))
+        resolved_tokens = (self.config.max_total_tokens if self.config.max_total_tokens is not None
+                           else (brief.get("max_total_tokens") if brief.get("max_total_tokens") is not None
+                                 else preset["max_total_tokens"]))
+        resolved_timeout = (brief.get("experiment_timeout")
+                            if isinstance(brief.get("experiment_timeout"), int)
+                            and not isinstance(brief.get("experiment_timeout"), bool)
+                            else self.config.timeout)
+        papers_per_source = (brief.get("papers_per_source")
+                             if isinstance(brief.get("papers_per_source"), int)
+                             and not isinstance(brief.get("papers_per_source"), bool)
+                             else preset["papers_per_source"])
+        pdf_fulltext_limit = (brief.get("pdf_fulltext_limit")
+                              if isinstance(brief.get("pdf_fulltext_limit"), int)
+                              and not isinstance(brief.get("pdf_fulltext_limit"), bool)
+                              else preset["pdf_fulltext_limit"])
+        pdf_excerpt_chars = (brief.get("pdf_excerpt_chars")
+                             if isinstance(brief.get("pdf_excerpt_chars"), int)
+                             and not isinstance(brief.get("pdf_excerpt_chars"), bool)
+                             else preset["pdf_excerpt_chars"])
+        selection_policy = brief.get("selection_policy") or preset["selection_policy"]
+        review_ensemble_round2 = (bool(brief["review_ensemble_round2"])
+                                  if isinstance(brief.get("review_ensemble_round2"), bool)
+                                  else preset["review_ensemble_round2"])
         config = replace(
             self.config,
-            max_llm_calls=self.config.max_llm_calls or preset["max_llm_calls"],
-            max_total_tokens=self.config.max_total_tokens or preset["max_total_tokens"],
+            timeout=resolved_timeout,
+            max_llm_calls=resolved_calls,
+            max_total_tokens=resolved_tokens,
             compile_pdf=self.config.compile_pdf or bool(brief.get("compile_pdf")),
             stage_budgets=(self.config.stage_budgets or
                            (Path(preset["stage_budgets"]) if preset["stage_budgets"] else None)),
@@ -143,7 +175,10 @@ class ResearchOrchestrator:
                     sources = None
                 papers, idea = IdeationAgent(llm, skills, self.output).run(
                     topic, live=config.mode == "live" or config.live_arxiv,
-                    literature_file=config.literature_file, brief=brief, sources=sources)
+                    literature_file=config.literature_file, brief=brief, sources=sources,
+                    papers_per_source=papers_per_source,
+                    pdf_fulltext_limit=pdf_fulltext_limit,
+                    pdf_excerpt_chars=pdf_excerpt_chars)
                 requested = brief.get("agent_axis", "auto")
                 if requested != "auto":
                     idea["agent_axis"] = requested
@@ -202,7 +237,8 @@ class ResearchOrchestrator:
                 progress("experiments", "bfts")
                 checkpoint("experiments")
                 manager = ExperimentManager(llm, skills, self.output, config.timeout,
-                                            budgets, user_brief=user_brief)
+                                            budgets, user_brief=user_brief,
+                                            selection_policy=selection_policy)
                 results, figures, champion = manager.run(idea, method_spec=method_spec)
                 summary.update(champion=champion, primary_metric=results["primary_metric"])
                 complete_stage("experiments", "method")
@@ -247,7 +283,8 @@ class ResearchOrchestrator:
                                          round_number=1, language=language)
                 revised = writer.refine(manuscript, review["Weaknesses"], round_number=1)
                 review_v2 = reviewer.review(revised, papers, results, figures,
-                                            round_number=2, language=language)
+                                            round_number=2, language=language,
+                                            ensemble=review_ensemble_round2)
                 decision = str(review_v2.get("decision", ""))
                 clean_accept = is_accepted_decision(decision)
                 if review_v2.get("Weaknesses") and not clean_accept:

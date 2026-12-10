@@ -25,7 +25,8 @@ class IdeationAgent:
         if isinstance(min_total_score, bool) or not isinstance(min_total_score, int) or min_total_score < 0:
             raise ValueError("min_total_score must be a nonnegative integer")
 
-    def run(self, topic, *, live=False, literature_file=None, brief=None, sources=None):
+    def run(self, topic, *, live=False, literature_file=None, brief=None, sources=None,
+            papers_per_source=10, pdf_fulltext_limit=3, pdf_excerpt_chars=8000):
         skill = self.skills.load("ideation", "ideation_and_novelty")
         source = "file" if literature_file is not None else ("arxiv" if live else "offline_fixture")
         language = resolve_language(topic, brief)
@@ -64,7 +65,8 @@ class IdeationAgent:
             try:
                 if live and enabled_sources:
                     records, meta = search_multi_source(
-                        query_groups["en"], query_groups["zh"], sources=enabled_sources)
+                        query_groups["en"], query_groups["zh"], sources=enabled_sources,
+                        limit=papers_per_source)
                     entry["attempted_queries"] = meta["attempted_queries"]
                     entry["sources"] = meta["sources"]
                     entry["errors"] = meta["errors"]
@@ -77,7 +79,9 @@ class IdeationAgent:
                         arxiv_records = [record for record in records
                                          if record.get("source_db", "arxiv") == "arxiv"
                                          and record.get("arxiv_id")]
-                        enrich_arxiv_papers(arxiv_records, self.root / "literature/pdfs")
+                        enrich_arxiv_papers(arxiv_records, self.root / "literature/pdfs",
+                                            max_papers=pdf_fulltext_limit,
+                                            excerpt_limit=pdf_excerpt_chars)
                     for record in records:
                         record.setdefault("reading_scope", "abstract")
                 elif live:
@@ -88,10 +92,13 @@ class IdeationAgent:
                         records = []
                     else:
                         records = search_arxiv(query_groups["en"],
+                                               limit=papers_per_source,
                                                allow_empty=stage == "novelty_search",
                                                attempted_queries=entry["attempted_queries"])
                         if stage == "search_terms":
-                            enrich_arxiv_papers(records, self.root / "literature/pdfs")
+                            enrich_arxiv_papers(records, self.root / "literature/pdfs",
+                                                max_papers=pdf_fulltext_limit,
+                                                excerpt_limit=pdf_excerpt_chars)
                         else:
                             for record in records:
                                 record["reading_scope"] = "abstract"

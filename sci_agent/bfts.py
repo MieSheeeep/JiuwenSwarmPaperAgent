@@ -1,6 +1,7 @@
 """Progressive experiment search with explicit draft, repair and improvement decisions."""
 
 import json
+import math
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,20 +47,47 @@ def load_budgets(path):
 
 
 class BestFirstTreeSearch:
-    def __init__(self, tree, stage, budget, seed=None):
+    def __init__(self, tree, stage, budget, seed=None, selection_policy="best_first"):
         self.tree = tree
         self.stage = stage
         self.budget = budget
         self.seed = seed
+        self.selection_policy = selection_policy if selection_policy in {"best_first", "ucb_explore"} else "best_first"
 
     @property
     def nodes(self):
         return [node for node in self.tree.nodes if node.stage == self.stage]
 
+    @staticmethod
+    def _signed_metric(node):
+        return node.primary_metric["value"] * (1 if node.primary_metric["direction"] == "max" else -1)
+
     def best(self):
         valid = [node for node in self.nodes if node.status == "ok"]
-        return max(valid, key=lambda node: node.primary_metric["value"] *
-                   (1 if node.primary_metric["direction"] == "max" else -1), default=None)
+        return max(valid, key=self._signed_metric, default=None)
+
+    def _select_improve_parent(self):
+        valid = [node for node in self.nodes if node.status == "ok"]
+        if not valid:
+            return None
+        if self.selection_policy != "ucb_explore" or len(valid) == 1:
+            return max(valid, key=self._signed_metric)
+        values = [self._signed_metric(node) for node in valid]
+        lo, hi = min(values), max(values)
+        span = hi - lo
+        child_counts = {node.node_id: 0 for node in valid}
+        for node in self.nodes:
+            if node.parent_id in child_counts:
+                child_counts[node.parent_id] += 1
+        total_visits = sum(count + 1 for count in child_counts.values())
+
+        def ucb_score(node):
+            raw = self._signed_metric(node)
+            norm = (raw - lo) / span if span > 1e-12 else 0.5
+            visits = child_counts[node.node_id] + 1
+            return norm + 0.5 * math.sqrt(math.log(total_visits + 1) / visits)
+
+        return max(valid, key=ucb_score)
 
     def select(self, force_draft=False):
         nodes = self.nodes
@@ -72,18 +100,21 @@ class BestFirstTreeSearch:
             if (node.status == "buggy" and node.node_id not in parents
                     and node.debug_depth < self.budget.max_debug_depth):
                 return "debug", node
-        winner = self.best()
+        winner = self._select_improve_parent()
         return ("improve", winner) if winner else ("draft", self.seed)
 
 
 class ExperimentManager:
-    def __init__(self, llm, skills, root, timeout, budgets=None, user_brief=None):
+    def __init__(self, llm, skills, root, timeout, budgets=None, user_brief=None,
+                 selection_policy="best_first"):
         self.llm = llm
         self.skills = skills
         self.root = Path(root)
         self.timeout = timeout
         self.user_brief = user_brief or {}
         self.language = self.user_brief.get("language", "en")
+        self.selection_policy = (selection_policy if selection_policy in {"best_first", "ucb_explore"}
+                                 else "best_first")
         self.budgets = {**STAGES, **(budgets or {})}
         if self.budgets.keys() != STAGES.keys():
             raise ValueError("Unknown experiment stage")
@@ -93,13 +124,15 @@ class ExperimentManager:
         seed = None
         metric = idea["evaluation_metric"]
         for stage, budget in self.budgets.items():
-            search = BestFirstTreeSearch(self.tree, stage, budget, seed)
+            search = BestFirstTreeSearch(self.tree, stage, budget, seed,
+                                         selection_policy=self.selection_policy)
             names = ["bfts_experiment_manager"]
             if stage == "ablation_and_plotting":
                 names.append("ablation_and_plotting")
             skill = self.skills.load(stage, *names)
             entry = {"id": stage, "seed": seed.node_id if seed else None,
-                     "budget": vars(budget), "status": "running"}
+                     "budget": vars(budget), "selection_policy": self.selection_policy,
+                     "status": "running"}
             self.tree.stages.append(entry)
             self.tree.save()
             reason = "budget_exhausted"

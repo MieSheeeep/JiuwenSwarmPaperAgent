@@ -82,8 +82,10 @@ class WriteupAgent:
         payload = {**self.context, **context, "section": name}
         papers = getattr(self, "papers", self.context.get("papers", []))
         language = getattr(self, "language", "en")
-        payload["papers"] = (trim_papers(papers, keep_excerpt=True, excerpt_limit=1200)
-                             if name == "Related Work" else trim_papers(papers))
+        payload["papers"] = (
+            trim_papers(papers, keep_excerpt=True, excerpt_limit=3000)
+            if name in {"Related Work", "Method"} else trim_papers(papers)
+        )
         if language == "zh":
             payload["language"] = "zh"
         answer = self.llm.complete(stage, skill, payload)

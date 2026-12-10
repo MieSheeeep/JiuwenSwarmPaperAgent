@@ -70,22 +70,21 @@ class ReviewerAgent:
         self.skills = skills
         self.root = Path(root)
 
-    def review(self, manuscript, papers, results, figures, *, round_number, language=None):
+    def review(self, manuscript, papers, results, figures, *, round_number, language=None,
+               ensemble=None):
         skill = self.skills.load("cold_review", "iclr_peer_review")
         payload = {"paper": manuscript, "papers": trim_papers(papers),
                    "results": results, "figures": figures}
         if language == "zh":
             payload["language"] = "zh"
-        if round_number == 1:
+        use_ensemble = (round_number == 1) if ensemble is None else bool(ensemble)
+        if use_ensemble:
             panel = [
                 {**self._independent_review(f"cold_review_{name}", f"{skill}\n\n{focus}", payload),
                  "perspective": name}
                 for name, focus in PERSPECTIVES.items()
             ]
             answer = self._meta_review(panel)
-            review_figures = getattr(self.llm, "review_figures", None)
-            answer["visual_review"] = (review_figures(sorted((self.root / "figures").glob("*.png")))
-                                       if review_figures else visual_review_skipped())
         else:
             answer = self._independent_review("cold_review", skill, payload)
             decision, llm_decision, overridden = enforce_decision_gate(
@@ -95,6 +94,25 @@ class ReviewerAgent:
             if overridden:
                 answer["llm_decision"] = llm_decision
                 answer["gate_overridden"] = True
+        if round_number == 1:
+            review_figures = getattr(self.llm, "review_figures", None)
+            visual = (review_figures(sorted((self.root / "figures").glob("*.png")))
+                      if review_figures else visual_review_skipped())
+            answer["visual_review"] = visual
+            if isinstance(visual, dict) and visual.get("status") == "ok":
+                for finding in visual.get("findings") or []:
+                    if isinstance(finding, dict):
+                        issue = str(finding.get("issue") or finding.get("finding") or finding.get("comment") or "").strip()
+                        figure = str(finding.get("figure") or finding.get("filename") or "").strip()
+                        rec = str(finding.get("recommendation") or "Clarify figure caption, axis labels, and narrative discussion.").strip()
+                    else:
+                        issue, figure, rec = str(finding).strip(), "", "Address the visual inspection finding in the figure narrative."
+                    if issue:
+                        label = f"[Visual Review: {figure}] {issue}" if figure else f"[Visual Review] {issue}"
+                        item = {"section": "Experiments & Results", "issue": label,
+                                "recommendation": rec, "source": "visual_review"}
+                        answer["Weaknesses"].append(item)
+                answer["weaknesses"] = answer["Weaknesses"]
         dump(self.root / "review" / f"review_v{round_number}.json", answer)
         return answer
 

@@ -893,7 +893,7 @@ class OfflineMockLLM:
                 answer["scores"]["Overall"] -= 1
             return answer
         if stage == "meta_review":
-            return {"Decision": "Reject" if payload["mean_overall"] < 5 else "Borderline reject"}
+            return {"Decision": "Reject" if payload["mean_overall"] < 4.5 else "Borderline reject"}
         if stage == "repair_latex":
             return {"latex": payload["latex"]}
         if stage == "revise_section":

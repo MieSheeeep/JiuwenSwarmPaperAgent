@@ -360,7 +360,7 @@ class _HardRejectLLM(OfflineMockLLM):
     @staticmethod
     def _answer(stage, payload):
         answer = OfflineMockLLM._answer(stage, payload)
-        if stage == "cold_review":
+        if stage.startswith("cold_review"):
             answer["Decision"] = "Reject"
             answer["scores"] = _scores(4, dimension=2)
         return answer

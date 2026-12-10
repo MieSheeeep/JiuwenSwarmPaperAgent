@@ -24,7 +24,7 @@ SEARCH_STOPWORDS = set(
     "a about all an and are as at by for from how in is not of on or the this to using with".split()
 )
 PDF_MAX_BYTES = 25 * 1024 * 1024
-EXCERPT_LIMIT = 3500
+EXCERPT_LIMIT = 8000
 FIXTURE = Path(__file__).with_name("offline_papers.json")
 _request_lock = Lock()
 _next_request = 0.0
@@ -190,8 +190,8 @@ def arxiv_query(queries):
 
 def search_arxiv(queries, *, limit=10, timeout=20, allow_empty=False, attempted_queries=None):
     """Retry empty searches with fewer required terms while preserving real results."""
-    if not 8 <= limit <= 12:
-        raise ValueError("The literature result limit must be between 8 and 12")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 8 <= limit <= 25:
+        raise ValueError("The literature result limit must be between 8 and 25")
     groups = _keyword_groups(queries)
     individual_terms = [(word,) for group in groups for word in group]
     expressions = (_expression(groups, 4), _expression(groups, 2), _expression(individual_terms, 1))
@@ -285,11 +285,11 @@ def _openalex_query_sequence(groups):
     return list(dict.fromkeys(query for query in sequence if query.strip()))
 
 
-def search_openalex(queries, *, language=None, limit=8, timeout=20,
+def search_openalex(queries, *, language=None, limit=12, timeout=20,
                     allow_empty=True, attempted_queries=None):
     """Search OpenAlex works; retry with narrower keyword groups on zero hits."""
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
-        raise ValueError("The OpenAlex result limit must be between 1 and 20")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 25:
+        raise ValueError("The OpenAlex result limit must be between 1 and 25")
     groups = _keyword_groups(queries)
     transport_errors = []
     for query in _openalex_query_sequence(groups):
@@ -340,7 +340,7 @@ def _dedupe_multi_source(papers):
     return unique
 
 
-def search_multi_source(queries_en, queries_zh, *, sources=None, limit=8, timeout=20):
+def search_multi_source(queries_en, queries_zh, *, sources=None, limit=12, timeout=20):
     """Search arXiv and OpenAlex with per-source fault tolerance and deduplication."""
     enabled = list(sources or ["arxiv", "openalex_intl", "openalex_zh"])
     unknown = [source for source in enabled
@@ -410,18 +410,18 @@ def _fetch_arxiv(expression, limit, timeout):
     return papers
 
 
-def _take_excerpt(page_texts):
+def _take_excerpt(page_texts, limit=EXCERPT_LIMIT):
     chunks, length = [], 0
     for text in page_texts:
         if text := _text(text):
             chunks.append(text)
             length += len(text) + 1
-            if length >= EXCERPT_LIMIT:
+            if length >= limit:
                 break
-    return " ".join(chunks)[:EXCERPT_LIMIT]
+    return " ".join(chunks)[:limit]
 
 
-def _pdf_excerpt(path):
+def _pdf_excerpt(path, limit=EXCERPT_LIMIT):
     try:
         import sys
 
@@ -435,7 +435,7 @@ def _pdf_excerpt(path):
                 import fitz
 
         with fitz.open(path) as document:
-            excerpt = _take_excerpt(page.get_text(sort=True) for page in document)
+            excerpt = _take_excerpt((page.get_text(sort=True) for page in document), limit=limit)
         if excerpt:
             return excerpt
     except Exception:
@@ -445,14 +445,16 @@ def _pdf_excerpt(path):
     from pypdf import PdfReader
 
     with path.open("rb") as stream:
-        return _take_excerpt(page.extract_text() for page in PdfReader(stream).pages)
+        return _take_excerpt((page.extract_text() for page in PdfReader(stream).pages), limit=limit)
 
 
-def enrich_arxiv_papers(papers, pdf_dir, *, timeout=20):
-    """Download the three highest-ranked PDFs and attach any extractable text."""
+def enrich_arxiv_papers(papers, pdf_dir, *, timeout=20, max_papers=3, excerpt_limit=EXCERPT_LIMIT):
+    """Download top-ranked arXiv PDFs and attach extractable full-text excerpts."""
     for paper in papers:
         paper["reading_scope"] = "abstract"
-    for paper in papers[:3]:
+    if max_papers <= 0:
+        return
+    for paper in papers[:max_papers]:
         identifier = _arxiv_id(paper["arxiv_id"])
         path = pdf_dir / f"{identifier.replace('/', '_')}.pdf"
         request = Request(f"https://arxiv.org/pdf/{identifier}.pdf", headers={
@@ -466,7 +468,7 @@ def enrich_arxiv_papers(papers, pdf_dir, *, timeout=20):
                 continue
             pdf_dir.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-            excerpt = _pdf_excerpt(path)
+            excerpt = _pdf_excerpt(path, limit=excerpt_limit)
         except Exception:
             # A PDF is supplementary evidence. Keep the abstract on download or parser failure.
             continue
