@@ -92,6 +92,9 @@ def load_brief(run_dir):
     for key in DEFAULT_BRIEF:
         if key in data:
             brief[key] = data[key]
+    if "language" not in data:
+        # Empty means "not explicitly chosen"; resolve_language() then follows the topic.
+        brief["language"] = ""
     supplements = brief.get("supplements")
     brief["supplements"] = supplements if isinstance(supplements, list) else []
     return brief
@@ -123,7 +126,7 @@ def brief_payload(brief):
     """Non-secret brief fields forwarded to every stage prompt."""
     return {
         "topic": brief.get("topic", ""), "agent_axis": brief.get("agent_axis", "auto"),
-        "language": brief.get("language", "en"),
+        "language": brief.get("language") or "en",
         "extra_requirements": brief.get("extra_requirements", ""),
         "supplements": supplement_text(brief),
     }

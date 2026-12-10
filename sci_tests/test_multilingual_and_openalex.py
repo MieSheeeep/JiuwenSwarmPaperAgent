@@ -106,13 +106,18 @@ def test_cnki_style_bibtex_imports_chinese_fields(tmp_path):
     assert papers[0]["venue"] == "软件学报"
     assert papers[0]["language"] == "zh" and papers[0]["source_db"] == "file"
     assert "未提供摘要" in papers[0]["abstract"]
+    bibtex = literature.to_bibtex(papers)
+    for line in bibtex.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith(("@", "}")):
+            assert stripped.endswith(","), bibtex
 
 
 def test_chinese_offline_pipeline_end_to_end(tmp_path):
     root = tmp_path / "zh-run"
     root.mkdir()
     (root / "brief.json").write_text(json.dumps({
-        "topic": TOPIC_ZH, "agent_axis": "context_engineering", "language": "zh",
+        "topic": TOPIC_ZH, "agent_axis": "context_engineering",
         "extra_requirements": "", "budget_preset": "quick", "supplements": [],
     }, ensure_ascii=False), encoding="utf-8")
     summary = ResearchOrchestrator(

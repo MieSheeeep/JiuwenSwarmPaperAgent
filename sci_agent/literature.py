@@ -681,17 +681,17 @@ def to_bibtex(papers):
             entry_type = ("@inproceedings" if any(word in lowered for word in (
                 "conference", "proceedings", "iclr", "neurips", "acl", "cvpr", "icml"))
                 else "@article" if venue else "@misc")
-            fields = [f"  title = {{{{{tex(paper['title'])}}}}}",
-                      f"  author = {{{' and '.join(tex(author) for author in paper['authors'])}}}",
-                      f"  year = {{{paper['year']}}}"]
+            fields = [f"  title = {{{{{tex(paper['title'])}}}}},",
+                      f"  author = {{{' and '.join(tex(author) for author in paper['authors'])}}},",
+                      f"  year = {{{paper['year']}}},"]
             if entry_type == "@inproceedings":
-                fields.append(f"  booktitle = {{{tex(venue)}}}")
+                fields.append(f"  booktitle = {{{tex(venue)}}},")
             elif entry_type == "@article":
-                fields.append(f"  journal = {{{tex(venue)}}}")
+                fields.append(f"  journal = {{{tex(venue)}}},")
             if paper.get("doi"):
-                fields.append(f"  doi = {{{paper['doi']}}}")
+                fields.append(f"  doi = {{{paper['doi']}}},")
             if paper.get("url"):
-                fields.append(f"  url = {{{paper['url']}}}")
+                fields.append(f"  url = {{{paper['url']}}},")
             fields.append("}")
             entries.append("\n".join([f"{entry_type}{{{paper['cite_key']},"] + fields))
             continue
