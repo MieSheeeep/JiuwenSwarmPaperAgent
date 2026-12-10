@@ -37,7 +37,7 @@ $env:MODEL_NAME = "deepseek-chat"
 验证配置：运行 `python -m sci_agent doctor`，`live_configured` 应显示为 `true`。
 如果误把 `.sci_agent_local.json` 提交到 Git，请立即删除该提交中的文件并更换 Key。
 
-这是 Sakana AI《The AI Scientist-v2》的四阶段渐进式树搜索（BFTS）轻量复现。原系统在 ICLR 2025 workshop 进行自动投稿评估。本项目使用本地串行搜索和下面的调度顺序。[原论文](https://arxiv.org/abs/2504.08066) · [官方实现](https://github.com/SakanaAI/AI-Scientist-v2) · [Workshop 实验](https://sakana.ai/ai-scientist-first-publication/)
+本项目基于四阶段渐进式最佳优先树搜索（Progressive BFTS）构建端到端自动科研智能体系统，采用本地串行/多分支实验调度、显式 Draft / Debug / Improve 演进与统一产物契约，完整覆盖“选题与多源文献精读 → 方法形式化 → 沙箱实验与消融出图 → 统计分析 → 双语论文撰写、双轮三视角审稿与 PDF 编译”。详情见 [技术白皮书](docs/PIPELINE_GUIDE.md)。
 
 ## 快速开始
 
@@ -45,7 +45,7 @@ $env:MODEL_NAME = "deepseek-chat"
 
 ~~~powershell
 python -m sci_agent doctor
-python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon LLM Agents" --mode offline --output runs/aiscientist_v2_demo
+python -m sci_agent run --topic "Adaptive Context Compression for Long-Horizon LLM Agents" --mode offline --output runs/demo_run
 python -m sci_agent web --runs-dir runs --port 8765
 python -m pytest -v --tb=short
 ~~~

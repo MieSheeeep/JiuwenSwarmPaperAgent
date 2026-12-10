@@ -1,6 +1,6 @@
-# The AI Scientist-v2 渐进式树搜索轻量复现
+# JiuwenSwarm 渐进式树搜索（Progressive BFTS）系统架构
 
-项目沿用论文的初步可行性、超参调优、研究方案执行和消融四个实验阶段。运行入口将四个实验子阶段放在“构思 → 实验 → 写作 → 评审”的流水线中。Sakana AI 的官方实现支持并行树分支和更丰富的实验管理，本项目采用串行执行、显式 Draft / Debug / Improve 调度与统一产物契约。[原论文 §3.2](https://arxiv.org/abs/2504.08066) · [官方代码](https://github.com/SakanaAI/AI-Scientist-v2)
+本系统围绕“初步可行性 → 基线超参调优 → 创新方法演进 → 消融与出图”四个渐进式实验阶段设计，将四阶段树搜索嵌入“构思与文献精读 → 方法设计 → 实验执行 → 统计分析 → 论文写作 → 独立审稿”的完整自动科研流水线中，采用显式 Draft / Debug / Improve 调度与统一产物契约。
 
 ## Stage 1 Ideation
 

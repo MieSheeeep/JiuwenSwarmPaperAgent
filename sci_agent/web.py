@@ -950,7 +950,7 @@ article p { white-space: pre-line; }
       <fieldset class="source-options" id="literature-sources">
         <legend>文献检索来源（Live 模式）</legend>
         <label class="check"><input type="checkbox" id="src-arxiv" checked> arXiv 预印本</label>
-        <label class="check"><input type="checkbox" id="src-openalex-intl" checked> OpenAlex 国际顶会/期刊</label>
+        <label class="check"><input type="checkbox" id="src-openalex-intl" checked> OpenAlex 国际学术库</label>
         <label class="check"><input type="checkbox" id="src-openalex-zh" checked> OpenAlex 中文学术库</label>
         <span id="source-hint" class="muted">在线模式将按勾选来源联合检索</span>
       </fieldset>
