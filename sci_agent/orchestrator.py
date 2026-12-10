@@ -272,7 +272,20 @@ class ResearchOrchestrator:
                 complete_stage("writing", "writing")
             else:
                 manuscript = (self.output / "paper.md").read_text(encoding="utf-8")
+                tree = load_json("bfts_tree.json")
                 writer = WriteupAgent(llm, skills, self.output)
+                writer.title = " ".join(idea["title"].split())
+                writer.papers = papers
+                writer.language = language
+                writer.citation_keys = {paper["cite_key"] for paper in papers}
+                writer.context = {
+                    "idea": idea, "papers": papers, "results": results,
+                    "figures": [f"figures/{Path(f).name}" for f in figures],
+                    "stage_winners": tree.get("stage_winners", {}),
+                    "method_spec": method_spec, "analysis": analysis,
+                    "literature_review": literature, "user_brief": user_brief or {},
+                    "language": language,
+                }
                 writer.sections = _sections_from_markdown(manuscript, language)
 
             if should_run("review"):
