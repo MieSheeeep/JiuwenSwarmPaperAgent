@@ -300,7 +300,9 @@ def launch(output, mode, topic, live_arxiv):
             result = subprocess.run(command, cwd=Path(__file__).resolve().parent.parent,
                                     stdout=log, stderr=subprocess.STDOUT, check=False, env=env)
         summary = read_json(output / "run_summary.json", {})
-        if not isinstance(summary, dict) or summary.get("status") not in {"complete", "failed"}:
+        if not isinstance(summary, dict) or summary.get("status") not in {
+            "complete", "failed", "degraded", "needs_revision", "paused", "cancelled"
+        }:
             raise RuntimeError(f"Runner exited with status {result.returncode}. See console.log.")
     except (OSError, RuntimeError, ValueError) as exc:
         dump(output / "run_summary.json",

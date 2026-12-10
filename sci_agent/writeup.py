@@ -210,7 +210,12 @@ class WriteupAgent:
 def _validate_prose(response, section, citation_keys):
     if not isinstance(response, dict):
         raise ValueError(f"{section} must be returned as a JSON object")
-    text = response.get("text")
+    text = None
+    for key in ("text", "revised_text", "content", "section_text"):
+        candidate = response.get(key)
+        if isinstance(candidate, str) and candidate.strip():
+            text = candidate
+            break
     if not isinstance(text, str) or not text.strip():
         raise ValueError(f"{section} requires nonempty text")
 
