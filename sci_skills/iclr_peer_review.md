@@ -13,6 +13,15 @@
 - Flag selection on the same dataset or cases used for evaluation.
 - Distinguish unavailable raw data from contradictory results.
 
+## Chinese review mode
+
+- When language is "zh", write Strengths, every Weaknesses issue/recommendation, and Questions
+  in fluent Chinese; scores and section keys remain unchanged.
+- Weaknesses.section may be an English canonical name or a Chinese alias such as 摘要、引言、
+  相关工作、方法、实验与结果、讨论与局限性、结论; the program maps them back to canonical keys.
+- Decision may be a Chinese verdict such as 接收 / 录用 / 弱接收 / 拒稿; the program applies the
+  same accept/reject gate to both English and Chinese verdicts.
+
 ## Originality (1–4)
 
 - 1: substantial documented overlap with minimal distinction.

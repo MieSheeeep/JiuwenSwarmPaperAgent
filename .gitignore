@@ -1,6 +1,10 @@
 __pycache__/
 .pytest_cache/
 .venv/
+.sci_agent_local.json
+.env
+.env.*
+*.local.json
 /runs/
 *.pyc
 *.zip

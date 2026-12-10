@@ -94,12 +94,21 @@ def execute(script, output, timeout, *, expected_metric=None, final_stage=True):
     """Run one attempt in its own working directory and check its artifact contract."""
     output = output.resolve()
     output.mkdir(parents=True)
+    mpl_dir = output / "mpl"
+    mpl_dir.mkdir(parents=True, exist_ok=True)
+    (output / "figures").mkdir(parents=True, exist_ok=True)
+    (mpl_dir / "matplotlibrc").write_text(
+        "font.family : sans-serif\n"
+        "font.sans-serif : Microsoft YaHei, SimHei, PingFang SC, Hiragino Sans GB, "
+        "Noto Sans CJK SC, WenQuanYi Micro Hei, DejaVu Sans\n"
+        "axes.unicode_minus : False\n", encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if key.upper() in _INHERITED}
     env.update(MPLBACKEND="Agg", MPLCONFIGDIR=str(output / "mpl"),
+               PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
                OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
     start = perf_counter()
     try:
-        child = subprocess.run([sys.executable, "-E", "-P", str(script.resolve())],
+        child = subprocess.run([sys.executable, "-X", "utf8", "-P", str(script.resolve())],
                                cwd=output, env=env, capture_output=True, timeout=timeout)
         result = Result(child.returncode, _decode(child.stdout), _decode(child.stderr),
                         perf_counter() - start)

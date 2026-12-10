@@ -88,11 +88,11 @@ class _InvalidCiteLLM(OfflineMockLLM):
         return super().complete(stage, skill, payload)
 
 
-def test_invalid_cite_keys_retry_once_then_raise(tmp_path):
+def test_invalid_cite_keys_retry_twice_then_raise(tmp_path):
     model = _InvalidCiteLLM()
     with pytest.raises(ValueError, match="at least one valid literature key"):
         IdeationAgent(model, Skills(tmp_path), tmp_path).run(TOPIC)
-    assert model.reflection_calls == 2
+    assert model.reflection_calls == 3
 
 
 def test_min_delta_is_normalized_and_rejects_invalid_values():
@@ -122,7 +122,7 @@ def test_config_rejects_nonpositive_budget_caps():
 def test_cli_budget_flags_override_config(monkeypatch, tmp_path, capsys):
     captured = {}
 
-    def fake_run(self, *, reserved=False):
+    def fake_run(self, *, reserved=False, **kwargs):
         captured["config"] = self.config
         captured["reserved"] = reserved
         return {"status": "complete"}
@@ -626,3 +626,158 @@ def test_pipeline_records_five_stage_order(tmp_path):
     assert summary["analysis_findings"] >= 1
     assert (tmp_path / "run" / "method_spec.json").is_file()
     assert (tmp_path / "run" / "analysis.json").is_file()
+
+def test_summarize_locates_metric_column_by_primary_name():
+    results = {
+        "primary_metric": {"name": "mean accuracy", "direction": "max"},
+        "main_table": [{"Method": "Proposed", "Accuracy": 0.9, "SE": 0.012,
+                        "Noisy": 0.85, "Clean": 0.94},
+                       {"Method": "Baseline", "Accuracy": 0.8, "SE": 0.011}],
+        "ablation_table": [{"Method": "No aux", "Accuracy": 0.81, "SE": 0.011}],
+        "protocol": {"trials": 600, "budget": 8},
+    }
+    stats = summarize(results)
+    assert stats["metric_column"] == "Accuracy"
+    assert stats["proposed"]["recall"] == 0.9
+    assert abs(stats["ablation_gaps"]["No aux"] - 0.09) < 1e-9
+    assert any(abs(value - 12.5) < 1e-6 for value in stats["recorded_values"])
+    for value in (0.012, 0.85, 0.94, 0.011):
+        assert value in stats["recorded_values"]
+
+
+def test_analysis_accepts_se_and_percentage_evidence(tmp_path):
+    results = {
+        "primary_metric": {"name": "f1", "direction": "max"},
+        "main_table": [{"Method": "Proposed", "F1": 0.8, "SE": 0.02},
+                       {"Method": "Baseline", "F1": 0.64, "SE": 0.02}],
+        "ablation_table": [],
+        "protocol": {},
+    }
+
+    class PercentLLM:
+        def complete(self, stage, skill, payload):
+            current = payload["stats"]
+            evidence = (f"F1 {current['proposed']['recall']:.3f} vs "
+                        f"{current['best_baseline']['recall']:.3f}; "
+                        f"SE {current['proposed']['se']:.3f}; "
+                        f"relative {current['relative_gain'] * 100:.1f}%")
+            return {"findings": [{"claim": "c", "evidence": evidence, "implication": "i"}],
+                    "caveats": ["proxy"]}
+
+    report = analyze_results(PercentLLM(), Skills(tmp_path), tmp_path,
+                             {"baselines": [], "ablation_plan": []}, {}, results)
+    assert report["linked_llm"] is True
+
+
+def test_summarize_rejects_ambiguous_metric_columns():
+    results = {"primary_metric": {"name": "unknown", "direction": "max"},
+               "main_table": [{"Method": "A", "X": 1.0, "Y": 2.0}],
+               "ablation_table": []}
+    with pytest.raises(ValueError, match="Cannot locate"):
+        summarize(results)
+
+def test_topic_breakdown_retries_with_schema_feedback(tmp_path):
+    class FlakyBreakdown(OfflineMockLLM):
+        calls = 0
+
+        @classmethod
+        def _answer(cls, stage, payload):
+            if stage == "topic_breakdown":
+                cls.calls += 1
+                if cls.calls == 1:
+                    return {"problem": "incomplete"}
+            return OfflineMockLLM._answer(stage, payload)
+
+    model = FlakyBreakdown(tmp_path)
+    IdeationAgent(model, Skills(tmp_path), tmp_path, min_total_score=0).run(TOPIC)
+    assert model.calls == 2
+    assert (tmp_path / "topic_breakdown.json").is_file()
+
+
+def test_llm_post_json_retries_and_keeps_budget_single_charge(tmp_path, monkeypatch):
+    import io
+    from urllib.error import HTTPError
+
+    llm = OpenAICompatibleLLM(Config(api_key="k", model_name="m", timeout=5), tmp_path)
+    calls, sleeps = [], []
+
+    def flaky(request, timeout):
+        calls.append(1)
+        if len(calls) < 3:
+            raise HTTPError(request.full_url, 429, "rate", {}, None)
+        body = {"choices": [{"message": {"content": "{}"}}]}
+        return io.BytesIO(json.dumps(body).encode("utf-8"))
+
+    monkeypatch.setattr("sci_agent.llm.urlopen", flaky)
+    monkeypatch.setattr("sci_agent.llm.sleep", lambda seconds: sleeps.append(seconds))
+    answer = llm._post_json({"model": "m", "messages": []}, "http://x", "k", "stage")
+    assert answer["choices"][0]["message"]["content"] == "{}"
+    assert sleeps == [1.0, 2.0]
+    assert llm.spent_calls == 0
+
+
+def test_llm_post_json_drops_response_format_on_400(tmp_path, monkeypatch):
+    import io
+    from urllib.error import HTTPError
+
+    llm = OpenAICompatibleLLM(Config(api_key="k", model_name="m", timeout=5), tmp_path)
+    seen = []
+
+    def bad_format(request, timeout):
+        body = json.loads(request.data)
+        seen.append(body)
+        if "response_format" in body:
+            raise HTTPError(request.full_url, 400, "bad", {}, None)
+        payload = {"choices": [{"message": {"content": "{}"}}]}
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr("sci_agent.llm.urlopen", bad_format)
+    llm._post_json({"model": "m", "messages": [], "response_format": {"type": "json_object"}},
+                   "http://x", "k", "stage")
+    assert len(seen) == 2 and "response_format" not in seen[1]
+
+
+def test_analysis_direction_min_and_recursive_recorded_values():
+    results = {
+        "primary_metric": {"name": "mean latency", "direction": "min", "value": 12.0},
+        "main_table": [{"Method": "Proposed", "Latency": 12.0, "SE": 0.5},
+                       {"Method": "Baseline", "Latency": 20.0, "SE": 0.8}],
+        "ablation_table": [{"Method": "No gate", "Latency": 18.0}],
+        "protocol": {"trials": 100, "budget": 8},
+        "failure_analysis": {"p95": 25.0},
+    }
+    stats = summarize(results)
+    assert stats["direction"] == "min"
+    assert abs(stats["absolute_gain"] - 8.0) < 1e-9
+    assert abs(stats["ablation_gaps"]["No gate"] - 6.0) < 1e-9
+    assert stats["proposed"]["noisy"] is None and stats["noise_gap"] is None
+    for value in (100.0, 25.0, 12.0, 20.0, 18.0):
+        assert value in stats["recorded_values"]
+
+
+def test_method_spec_is_injected_into_bfts_payloads(tmp_path, monkeypatch):
+    class CaptureLLM:
+        def __init__(self):
+            self.payloads = []
+
+        def complete(self, stage, skill, payload):
+            self.payloads.append(payload)
+            value = 0.6 if payload["stage"] == "creative_research" else 0.4
+            return {"code": json.dumps({"value": value})}
+
+    _install_fake_execute(monkeypatch)
+    model = CaptureLLM()
+    manager = ExperimentManager(model, Skills(tmp_path), tmp_path, timeout=5)
+    manager.budgets = {stage: StageBudget(2, 1) for stage in
+                       ("initial_impl", "baseline_tuning", "creative_research",
+                        "ablation_and_plotting")}
+    spec = {"steps": [{"name": "read", "operation": "read", "description": "d",
+                       "inputs": ["i"], "outputs": ["o"]}],
+            "hyperparameters": {"budget": 8}, "complexity": "O(n)"}
+    idea = {"topic": TOPIC, "evaluation_metric": {"name": "recall", "direction": "max",
+                                                  "benchmark": "b", "min_delta": 0.0},
+            "baselines": ["Uniform"], "ablation_plan": ["No aux"]}
+    monkeypatch.setattr("sci_agent.bfts.plot_tree", lambda *args, **kwargs: None)
+    manager.run(idea, method_spec=spec)
+    assert model.payloads
+    assert all(payload.get("method_spec") == spec for payload in model.payloads)

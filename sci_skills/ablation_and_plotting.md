@@ -42,7 +42,11 @@
 
 - Save the main comparison and ablation plot as distinct PNG files under figures/.
 - Use descriptive ASCII names such as comparison.png and ablation.png.
-- Use at least 1200 ? 700 pixels. Target 300 DPI and legible labels at the document's final display size.
+- Use at least 1200 x 700 pixels, for example figsize=(10, 6) with dpi=150.
+- Target legible labels at the document's final display size.
+- In Chinese mode, use clear Chinese titles, axis labels and legends; the sandbox matplotlib
+  rc file already provides Microsoft YaHei / SimHei / Noto Sans CJK fallbacks.
+- Keep PNG filenames pure ASCII even when chart text is Chinese.
 - Select colorblind-readable colors with sufficient contrast.
 - Encode treatments with distinguishable names or shapes as well as color.
 - Show metric units or scale and direction when ambiguity is possible.

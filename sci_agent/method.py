@@ -2,17 +2,22 @@
 
 from pathlib import Path
 
+from .context_budget import trim_idea, trim_papers
+from .schema_retry import call_with_schema_retry
 from .tree import dump
 
 REQUIRED_STEPS = 3
 REQUIRED_FIELDS = ("name", "operation", "description", "inputs", "outputs")
 
 
-def design_method(llm, skills, root, idea, papers):
+def design_method(llm, skills, root, idea, papers, literature_review=None, user_brief=None):
     """Ask the model for a method spec and validate every downstream binding."""
-    skill = skills.load("method_design", "iclr_writeup")
-    answer = llm.complete("method_design", skill, {"idea": idea, "papers": papers})
-    spec = validate_spec(answer, idea)
+    skill = skills.load("method_design", "method_design")
+    spec = call_with_schema_retry(
+        llm, "method_design", skill,
+        {"idea": trim_idea(idea), "papers": trim_papers(papers),
+         "literature_review": literature_review, "user_brief": user_brief or {}},
+        lambda answer: validate_spec(answer, idea))
     dump(Path(root) / "method_spec.json", spec)
     return spec
 

@@ -9,10 +9,13 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
+from .schema_retry import call_with_schema_retry
 from .tree import dump
 
 
 ARXIV_API = "https://export.arxiv.org/api/query"
+OPENALEX_API = "https://api.openalex.org/works"
+OPENALEX_UA = "JiuwenSwarmAgent/2.0 (mailto:research@local.invalid)"
 ATOM = {"a": "http://www.w3.org/2005/Atom"}
 ID_PATTERN = re.compile(r"(?P<base>\d{4}\.\d{4,5}|[a-z][a-z\d.-]*/\d{7})(?:v[1-9]\d*)?")
 KEY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -40,9 +43,12 @@ def _arxiv_id(value):
 
 
 def _paper(record):
-    """Validate records from both Atom and locally provided metadata."""
+    """Validate records from arXiv Atom, OpenAlex, local files and fixtures."""
     if not isinstance(record, dict):
         raise ValueError("Each literature record must be an object")
+    source = _text(record.get("source_db"))
+    if source and source != "arxiv":
+        return _non_arxiv_paper(record, source)
     identifier = _text(record.get("arxiv_id"))
     base_id = _arxiv_id(identifier)
     title, abstract = _text(record.get("title")), _text(record.get("abstract"))
@@ -72,16 +78,58 @@ def _paper(record):
             "abstract": abstract, "url": f"https://arxiv.org/abs/{identifier}", "cite_key": key}
 
 
+def _non_arxiv_paper(record, source):
+    title, venue = _text(record.get("title")), _text(record.get("venue"))
+    authors = record.get("authors")
+    if not title or not isinstance(authors, list) or not authors:
+        raise ValueError("Non-arXiv records require a title and authors")
+    authors = [_text(author) for author in authors]
+    if not all(authors):
+        raise ValueError("Non-arXiv records require nonempty author names")
+    year = record.get("year")
+    if isinstance(year, str) and re.fullmatch(r"[0-9]{4}", year):
+        year = int(year)
+    if type(year) is not int or not 1000 <= year <= 9999:
+        raise ValueError("Non-arXiv records require a four-digit year")
+    key = _text(record.get("cite_key"))
+    if not key or not KEY_PATTERN.fullmatch(key):
+        raise ValueError("Non-arXiv records require an ASCII BibTeX cite_key")
+    doi = _text(record.get("doi"))
+    arxiv_id = _text(record.get("arxiv_id"))
+    openalex = _text(record.get("paper_id"))
+    if doi:
+        paper_id = "doi:" + doi.casefold()
+    elif arxiv_id:
+        paper_id = "arxiv:" + arxiv_id
+    elif openalex.startswith("openalex:"):
+        paper_id = openalex
+    elif openalex:
+        paper_id = "openalex:" + openalex
+    else:
+        paper_id = "local:" + key
+    url = _text(record.get("url"))
+    if url and urlsplit(url).scheme not in {"http", "https"}:
+        raise ValueError("Non-arXiv records require a valid http(s) URL or an empty URL")
+    abstract = _text(record.get("abstract")) or f"{title}. {venue or 'Academic source'}."
+    return {"arxiv_id": arxiv_id, "title": title, "authors": authors, "year": year,
+            "abstract": abstract, "url": url, "cite_key": key, "source_db": source,
+            "paper_id": paper_id, "doi": doi, "venue": venue,
+            "cited_by_count": int(record.get("cited_by_count") or 0),
+            "language": _text(record.get("language")) or ("zh" if source.endswith("zh") else "en"),
+            "reading_scope": _text(record.get("reading_scope")) or "abstract"}
+
+
 def _unique(records):
     papers, identifiers, keys = [], set(), set()
     for record in records:
         paper = _paper(record)
-        if paper["arxiv_id"] in identifiers:
+        dedupe = paper.get("paper_id") or paper.get("arxiv_id")
+        if dedupe in identifiers:
             continue
         if paper["cite_key"].casefold() in keys:
             raise ValueError(f"Duplicate citation key: {paper['cite_key']}")
         papers.append(paper)
-        identifiers.add(paper["arxiv_id"])
+        identifiers.add(dedupe)
         keys.add(paper["cite_key"].casefold())
     return papers
 
@@ -157,6 +205,188 @@ def search_arxiv(queries, *, limit=10, timeout=20, allow_empty=False, attempted_
     return []
 
 
+def _is_cjk(character):
+    """True for Han, Kana, Hangul and CJK/full-width punctuation."""
+    return ("\u3000" <= character <= "\u303f" or "\u3040" <= character <= "\u30ff"
+            or "\u3400" <= character <= "\u4dbf" or "\u4e00" <= character <= "\u9fff"
+            or "\uac00" <= character <= "\ud7af" or "\uff00" <= character <= "\uffef")
+
+
+def _has_cjk(text):
+    return any(_is_cjk(character) for character in str(text or ""))
+
+
+def _reconstruct_abstract(inverted_index):
+    """Rebuild OpenAlex abstract text; CJK tokens are joined without extra spaces."""
+    if not isinstance(inverted_index, dict):
+        return ""
+    positions = []
+    for word, indexes in inverted_index.items():
+        if isinstance(indexes, list):
+            for position in indexes:
+                if isinstance(position, int):
+                    positions.append((position, str(word)))
+    positions.sort()
+    parts = []
+    for _, word in positions:
+        if not word:
+            continue
+        if not parts:
+            parts.append(word)
+            continue
+        previous = parts[-1]
+        # Join without a space whenever either side is CJK: Chinese abstracts are
+        # tokenized word-by-word by OpenAlex and must not be split by ASCII spaces.
+        if (_is_cjk(previous[-1]) or _is_cjk(word[0])):
+            parts.append(word)
+        elif word[0] in ",.;:!?)]}，。；：！？、）】":
+            parts.append(word)
+        else:
+            parts.append(" " + word)
+    return "".join(parts)
+
+
+def _openalex_records(payload, language):
+    records = []
+    for item in (payload.get("results") if isinstance(payload, dict) else None) or []:
+        openalex_id = str(item.get("id") or "").rsplit("/", 1)[-1]
+        doi = str(item.get("doi") or "").removeprefix("https://doi.org/")
+        title = _text(item.get("title") or item.get("display_name"))
+        year = item.get("publication_year")
+        authors = [_text((authorship.get("author") or {}).get("display_name"))
+                   for authorship in item.get("authorships") or []]
+        authors = [author for author in authors if author]
+        if not title or not authors or not isinstance(year, int):
+            continue
+        venue = _text((((item.get("primary_location") or {}).get("source") or {})
+                       .get("display_name")))
+        paper_id = ("openalex:" + openalex_id if openalex_id
+                    else "doi:" + doi if doi else "local:" + title)
+        records.append({
+            "source_db": "openalex_zh" if language == "zh" else "openalex_intl",
+            "paper_id": paper_id,
+            "cite_key": "oa_" + re.sub(r"[^A-Za-z0-9_]", "_", openalex_id or doi or "work"),
+            "title": title, "authors": authors, "year": year,
+            "abstract": _reconstruct_abstract(item.get("abstract_inverted_index")),
+            "doi": doi, "url": str(item.get("doi") or item.get("id") or ""),
+            "venue": venue, "cited_by_count": item.get("cited_by_count") or 0,
+            "language": "zh" if language == "zh" else _text(item.get("language") or "en"),
+            "reading_scope": "abstract",
+        })
+    return records
+
+
+def _openalex_query_sequence(groups):
+    """Build a broad-to-narrow sequence: all concepts, then pairs, then core terms."""
+    all_terms = [word for group in groups for word in group]
+    sequence = [" ".join(dict.fromkeys(all_terms))]
+    sequence.extend(" ".join(group) for group in groups)
+    sequence.extend(group[0] for group in groups if group)
+    return list(dict.fromkeys(query for query in sequence if query.strip()))
+
+
+def search_openalex(queries, *, language=None, limit=8, timeout=20,
+                    allow_empty=True, attempted_queries=None):
+    """Search OpenAlex works; retry with narrower keyword groups on zero hits."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+        raise ValueError("The OpenAlex result limit must be between 1 and 20")
+    groups = _keyword_groups(queries)
+    transport_errors = []
+    for query in _openalex_query_sequence(groups):
+        if attempted_queries is not None:
+            attempted_queries.append(query)
+        filters = ["language:zh", "has_abstract:true"] if language == "zh" else ["has_abstract:true"]
+        url = OPENALEX_API + "?" + urlencode({
+            "search": query, "per-page": str(max(2, limit * 2)),
+            "sort": "relevance_score:desc", "filter": ",".join(filters),
+        })
+        request = Request(url, headers={"User-Agent": OPENALEX_UA,
+                                        "Accept": "application/json"})
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                payload = json.load(response)
+        except Exception as exc:
+            # Stop early on a transport error so a dead source cannot stall the run.
+            transport_errors.append(f"{type(exc).__name__}: {exc}")
+            break
+        records = _openalex_records(payload, language)
+        if records:
+            return _unique(records)[:limit]
+    if transport_errors:
+        raise RuntimeError("OpenAlex request failed: " + transport_errors[-1])
+    if allow_empty:
+        return []
+    raise ValueError("OpenAlex returned no usable papers")
+
+
+def _english_queries(queries):
+    return [query for query in (queries or []) if not _has_cjk(query)]
+
+
+def _dedupe_multi_source(papers):
+    """Deduplicate by normalized title and by DOI / arXiv / OpenAlex identifier."""
+    unique, titles, identifiers = [], set(), set()
+    for paper in papers:
+        title_key = " ".join(TERM_PATTERN.findall(_text(paper.get("title")).casefold()))
+        identifier = ((paper.get("doi") or "").strip().casefold()
+                      or paper.get("paper_id") or paper.get("arxiv_id") or "")
+        if (title_key and title_key in titles) or (identifier and identifier in identifiers):
+            continue
+        if title_key:
+            titles.add(title_key)
+        if identifier:
+            identifiers.add(identifier)
+        unique.append(paper)
+    return unique
+
+
+def search_multi_source(queries_en, queries_zh, *, sources=None, limit=8, timeout=20):
+    """Search arXiv and OpenAlex with per-source fault tolerance and deduplication."""
+    enabled = list(sources or ["arxiv", "openalex_intl", "openalex_zh"])
+    unknown = [source for source in enabled
+               if source not in {"arxiv", "openalex_intl", "openalex_zh"}]
+    if unknown:
+        raise ValueError("Unknown literature source: " + ", ".join(unknown))
+    english = _english_queries(queries_en)
+    chinese = [query for query in (queries_zh or []) if _has_cjk(query)] or list(queries_zh or [])
+    papers, errors, attempted, counts = [], {}, [], {}
+    if "arxiv" in enabled:
+        if english:
+            try:
+                found = search_arxiv(english, limit=limit, timeout=timeout,
+                                     allow_empty=True, attempted_queries=attempted)
+                papers.extend(found)
+                counts["arxiv"] = len(found)
+            except Exception as exc:
+                errors["arxiv"] = str(exc)
+        else:
+            errors["arxiv"] = "skipped: no English queries"
+    for source, queries, language in (("openalex_intl", english, None),
+                                      ("openalex_zh", chinese, "zh")):
+        if source not in enabled:
+            continue
+        if not queries:
+            if source == "openalex_zh" and any(_has_cjk(topic) for topic in queries_en or []):
+                queries = list(queries_en)
+            else:
+                errors[source] = "skipped: no queries for this source"
+                continue
+        try:
+            found = search_openalex(queries, language=language, limit=limit,
+                                    timeout=timeout, allow_empty=True,
+                                    attempted_queries=attempted)
+            papers.extend(found)
+            counts[source] = len(found)
+        except Exception as exc:
+            errors[source] = str(exc)
+    unique = _dedupe_multi_source(papers)
+    if not unique:
+        raise ValueError("All enabled literature sources returned zero papers: "
+                         + json.dumps(errors, ensure_ascii=False))
+    return unique, {"errors": errors, "attempted_queries": attempted,
+                    "sources": enabled, "counts": counts}
+
+
 def _fetch_arxiv(expression, limit, timeout):
     params = urlencode({"search_query": expression, "start": 0,
                         "max_results": limit * 2, "sortBy": "relevance", "sortOrder": "descending"})
@@ -193,7 +423,16 @@ def _take_excerpt(page_texts):
 
 def _pdf_excerpt(path):
     try:
-        import fitz
+        import sys
+
+        injected = sys.modules.get("fitz")
+        if injected is not None and getattr(injected, "__file__", None) is None:
+            fitz = injected
+        else:
+            try:
+                import pymupdf as fitz
+            except ImportError:
+                import fitz
 
         with fitz.open(path) as document:
             excerpt = _take_excerpt(page.get_text(sort=True) for page in document)
@@ -243,10 +482,64 @@ def _json_records(path):
     return records
 
 
+def _bib_entries(text):
+    entries = []
+    pattern = re.compile(r"@(?P<type>[A-Za-z]+)\s*\{\s*(?P<key>[^,\s]+)\s*,", re.S)
+    for match in pattern.finditer(text):
+        cursor, depth = match.end(), 1
+        while cursor < len(text) and depth:
+            if text[cursor] == "{":
+                depth += 1
+            elif text[cursor] == "}":
+                depth -= 1
+            cursor += 1
+        fields = {}
+        body = text[match.end():cursor - 1]
+        field_pattern = re.compile(
+            r"(?P<name>[A-Za-z_-]+)\s*=\s*(?P<value>\{(?:[^{}]|\{[^{}]*\})*\}|\"[^\"]*\"|[A-Za-z0-9_]+)",
+            re.S)
+        for field in field_pattern.finditer(body):
+            value = field.group("value").strip()
+            if len(value) >= 2 and value[0] == "{" and value[-1] == "}":
+                value = value[1:-1]
+            elif len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+                value = value[1:-1]
+            fields[field.group("name").lower()] = value
+        entries.append((match.group("key"), fields))
+    return entries
+
+
+def _bib_records(text):
+    records = []
+    for key, fields in _bib_entries(text):
+        authors = [part.strip() for part in re.split(r"\s+and\s+",
+                                                     fields.get("author", "")) if part.strip()]
+        year = fields.get("year", "") or (fields.get("date", "") or "")[:4]
+        venue = (fields.get("journal") or fields.get("booktitle")
+                 or fields.get("venue") or fields.get("publisher") or "")
+        title = fields.get("title", "")
+        abstract = fields.get("abstract", "")
+        if not abstract and title:
+            # CNKI/Zotero exports often omit abstracts; keep a provenance-marked
+            # placeholder so the record remains usable instead of failing the run.
+            abstract = (f"{title}. {venue + '，' if venue else ''}"
+                        "本地 BibTeX 导入（原文未提供摘要）。")
+        records.append({
+            "source_db": "file", "cite_key": key, "title": title,
+            "authors": authors, "year": year,
+            "abstract": abstract, "doi": fields.get("doi", ""),
+            "url": fields.get("url", ""), "venue": venue,
+            "language": fields.get("language", "") or ("zh" if _has_cjk(title) else "en"),
+        })
+    return records
+
+
 def load_literature(path):
-    """Load caller-provided Atom XML or JSON metadata without any HTTP request."""
+    """Load caller-provided Atom XML, JSON or BibTeX metadata without any HTTP request."""
     path = Path(path)
-    if path.suffix.lower() in {".xml", ".atom"}:
+    if path.suffix.lower() == ".bib":
+        papers = _unique(_bib_records(path.read_text(encoding="utf-8-sig")))
+    elif path.suffix.lower() in {".xml", ".atom"}:
         papers = parse_atom(path.read_bytes())
     else:
         papers = _unique(_json_records(path))
@@ -267,22 +560,11 @@ RELEVANCE_MIN = 2
 REVIEW_USES = ("claim", "compare", "baseline", "context")
 
 
-def review_literature(llm, skills, root, topic, papers, *, source="unknown", max_papers=8):
-    """Audit retrieved papers and ask the model to judge relevance and intended use."""
-    records = list(papers)[:max_papers]
-    if not records:
-        raise ValueError("Literature review requires at least one paper")
-    skill = skills.load("literature_review", "iclr_peer_review")
-    answer = llm.complete("literature_review", skill, {
-        "topic": topic,
-        "papers": [{"cite_key": p["cite_key"], "title": p["title"],
-                    "abstract": p.get("abstract", ""), "arxiv_id": p.get("arxiv_id", "")}
-                   for p in records],
-    })
+def _parse_reviews(answer, records, source):
     judged = answer.get("reviews") if isinstance(answer, dict) else None
     if not isinstance(judged, list) or len(judged) != len(records):
         raise ValueError("Literature review must cover every retrieved paper")
-    by_key = {p["cite_key"]: p for p in records}
+    by_key = {paper["cite_key"]: paper for paper in records}
     entries = []
     for item in judged:
         if not isinstance(item, dict) or item.get("cite_key") not in by_key:
@@ -293,25 +575,94 @@ def review_literature(llm, skills, root, topic, papers, *, source="unknown", max
         use = item.get("use")
         if use not in REVIEW_USES:
             raise ValueError("Literature use must be claim/compare/baseline/context")
+        limitation = item.get("limitation")
+        if not isinstance(limitation, str) or not limitation.strip():
+            raise ValueError("Literature limitation must be nonempty text")
         paper = by_key[item["cite_key"]]
         entries.append({
             "cite_key": paper["cite_key"], "title": paper["title"],
             "arxiv_id": paper.get("arxiv_id", ""), "authors": paper.get("authors", []),
-            "year": paper.get("year"), "source": source,
-            "relevance": relevance, "use": use,
-            "limitation": str(item.get("limitation", "")).strip(),
-            "verified": bool(paper.get("arxiv_id") and paper.get("title")),
+            "year": paper.get("year"), "source": paper.get("source_db") or source,
+            "source_db": paper.get("source_db") or source,
+            "paper_id": paper.get("paper_id", ""), "doi": paper.get("doi", ""),
+            "venue": paper.get("venue", ""), "cited_by_count": paper.get("cited_by_count", 0),
+            "language": paper.get("language", ""),
+            "reading_scope": paper.get("reading_scope", "abstract"),
+            "relevance": relevance, "use": use, "limitation": limitation.strip(),
+            "verified": bool(paper.get("title") and (
+                paper.get("arxiv_id") or paper.get("doi") or paper.get("paper_id"))),
         })
+    return entries
+
+
+def review_literature(llm, skills, root, topic, papers, *, source="unknown", max_papers=8,
+                      language=None):
+    """Audit retrieved papers and ask the model to judge relevance and intended use."""
+    records = list(papers)[:max_papers]
+    if not records:
+        raise ValueError("Literature review requires at least one paper")
+    skill = skills.load("literature_review", "literature_review")
+    payload_papers = []
+    for paper in records:
+        item = {
+            "cite_key": paper["cite_key"], "title": paper["title"],
+            "abstract": paper.get("abstract", ""), "arxiv_id": paper.get("arxiv_id", ""),
+            "source_db": paper.get("source_db", "arxiv"), "venue": paper.get("venue", ""),
+            "cited_by_count": paper.get("cited_by_count", 0),
+            "language": paper.get("language", ""),
+            "reading_scope": paper.get("reading_scope", "abstract"),
+        }
+        if paper.get("full_text_excerpt"):
+            item["full_text_excerpt"] = paper["full_text_excerpt"]
+        payload_papers.append(item)
+    entries = call_with_schema_retry(
+        llm, "literature_review", skill,
+        {"topic": topic, "language": language or "en", "papers": payload_papers},
+        lambda answer: _parse_reviews(answer, records, source))
+    by_source = {}
+    for entry in entries:
+        bucket = by_source.setdefault(entry["source_db"], {"hits": 0, "accepted": 0})
+        bucket["hits"] += 1
+        if entry["relevance"] >= RELEVANCE_MIN:
+            bucket["accepted"] += 1
     report = {
-        "topic": topic, "source": source, "paper_count": len(entries),
+        "topic": topic, "source": source, "language": language or "en",
+        "paper_count": len(entries),
         "accepted": sum(1 for entry in entries if entry["relevance"] >= RELEVANCE_MIN),
         "rejected": [entry["cite_key"] for entry in entries
                      if entry["relevance"] < RELEVANCE_MIN],
         "verified": sum(1 for entry in entries if entry["verified"]),
+        "by_source": by_source,
+        "by_source_hits": {name: bucket["hits"] for name, bucket in by_source.items()},
+        "by_source_accepted": {name: bucket["accepted"] for name, bucket in by_source.items()},
         "papers": entries,
     }
     dump(Path(root) / "literature/review.json", report)
     return report
+
+
+def filter_literature(review, papers, *, protected_keys=(), min_relevance=RELEVANCE_MIN,
+                      fallback=3, root=None):
+    """Keep useful papers, always keep cited keys, and never return an empty set."""
+    entries = review.get("papers") if isinstance(review, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Literature filter requires review entries")
+    by_key = {paper["cite_key"]: paper for paper in papers}
+    protected = set(protected_keys)
+    qualified = [entry for entry in entries
+                 if entry["relevance"] >= min_relevance or entry["cite_key"] in protected]
+    fallback_applied = not qualified
+    kept = (qualified if qualified
+            else sorted(entries, key=lambda entry: entry["relevance"], reverse=True)[:fallback])
+    kept_keys = [entry["cite_key"] for entry in kept]
+    report = {
+        "min_relevance": min_relevance, "kept": kept_keys,
+        "dropped": [entry["cite_key"] for entry in entries if entry["cite_key"] not in kept_keys],
+        "protected": sorted(protected), "fallback_applied": fallback_applied,
+    }
+    if root is not None:
+        dump(Path(root) / "literature/filtered.json", report)
+    return [by_key[key] for key in kept_keys if key in by_key], report
 
 
 def to_bibtex(papers):
@@ -324,6 +675,26 @@ def to_bibtex(papers):
 
     entries = []
     for paper in papers:
+        if paper.get("source_db", "arxiv") != "arxiv":
+            venue = paper.get("venue", "")
+            lowered = venue.casefold()
+            entry_type = ("@inproceedings" if any(word in lowered for word in (
+                "conference", "proceedings", "iclr", "neurips", "acl", "cvpr", "icml"))
+                else "@article" if venue else "@misc")
+            fields = [f"  title = {{{{{tex(paper['title'])}}}}}",
+                      f"  author = {{{' and '.join(tex(author) for author in paper['authors'])}}}",
+                      f"  year = {{{paper['year']}}}"]
+            if entry_type == "@inproceedings":
+                fields.append(f"  booktitle = {{{tex(venue)}}}")
+            elif entry_type == "@article":
+                fields.append(f"  journal = {{{tex(venue)}}}")
+            if paper.get("doi"):
+                fields.append(f"  doi = {{{paper['doi']}}}")
+            if paper.get("url"):
+                fields.append(f"  url = {{{paper['url']}}}")
+            fields.append("}")
+            entries.append("\n".join([f"{entry_type}{{{paper['cite_key']},"] + fields))
+            continue
         entries.append("\n".join([
             f"@misc{{{paper['cite_key']},",
             f"  title = {{{{{tex(paper['title'])}}}}},",

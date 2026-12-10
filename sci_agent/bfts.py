@@ -5,6 +5,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from .context_budget import trim_idea, trim_nodes, trim_stderr
 from .plotting import plot_tree
 from .sandbox import execute
 from .tree import SolutionTree
@@ -76,17 +77,19 @@ class BestFirstTreeSearch:
 
 
 class ExperimentManager:
-    def __init__(self, llm, skills, root, timeout, budgets=None):
+    def __init__(self, llm, skills, root, timeout, budgets=None, user_brief=None):
         self.llm = llm
         self.skills = skills
         self.root = Path(root)
         self.timeout = timeout
+        self.user_brief = user_brief or {}
+        self.language = self.user_brief.get("language", "en")
         self.budgets = {**STAGES, **(budgets or {})}
         if self.budgets.keys() != STAGES.keys():
             raise ValueError("Unknown experiment stage")
         self.tree = SolutionTree(root)
 
-    def run(self, idea):
+    def run(self, idea, *, method_spec=None):
         seed = None
         metric = idea["evaluation_metric"]
         for stage, budget in self.budgets.items():
@@ -104,16 +107,20 @@ class ExperimentManager:
             for step in range(budget.max_steps):
                 action, parent = search.select(force_draft)
                 force_draft = False
-                payload = {"stage": stage, "step": step, "action": action, "idea": idea,
+                payload = {"stage": stage, "step": step, "action": action,
+                           "idea": trim_idea(idea),
                            "budget": vars(budget), "metric_contract": metric,
-                           "nodes": [self.tree.describe(node) for node in search.nodes],
+                           "method_spec": method_spec, "user_brief": self.user_brief,
+                           "nodes": trim_nodes([self.tree.describe(node)
+                                                for node in search.nodes]),
                            "stage_winners": self.tree.stage_winners.copy()}
                 if parent:
                     payload["parent"] = self.tree.describe(parent)
                     payload["code"] = (self.root / parent.code_path).read_text(encoding="utf-8")
                     if parent.status == "buggy":
                         meta = parent.attempts[-1]
-                        payload["stderr"] = (self.root / meta["stderr_path"]).read_text(encoding="utf-8")[-12000:]
+                        payload["stderr"] = trim_stderr(
+                            (self.root / meta["stderr_path"]).read_text(encoding="utf-8"))
                     else:
                         payload["results"] = self._results(parent)
                 answer = self.llm.complete("experiment_" + action, skill, payload)
@@ -174,7 +181,7 @@ class ExperimentManager:
             source = self.root / name
             shutil.copyfile(source, self.root / "figures" / source.name)
         tree_plot = self.root / "figures/search_tree.png"
-        plot_tree(tree_plot, self.tree)
+        plot_tree(tree_plot, self.tree, language=self.language)
         figures = [f"figures/{Path(name).name}" for name in seed.figures]
         return self._results(seed), [*figures, "figures/search_tree.png"], seed.node_id
 

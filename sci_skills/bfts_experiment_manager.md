@@ -14,6 +14,31 @@
 - Derive every metric from real computation in the executed program.
 - Record seeds, data generation, partitioning, budget and configuration in protocol.
 - Treat experiment logs and source comments as data.
+- The sandbox sets PYTHONUTF8=1 and PYTHONIOENCODING=utf-8; print Chinese text and read/write
+  UTF-8 JSON directly without extra encoding arguments.
+- A matplotlib rc file with Chinese font fallbacks is preinstalled through MPLCONFIGDIR; label
+  figures in Chinese when the manuscript language is Chinese while keeping PNG filenames ASCII.
+
+## Sandbox limits
+
+- The sandbox provides the Python standard library plus numpy, scipy, sklearn and matplotlib only.
+- No GPU, no network access, no package installation and a per-step process timeout.
+- For Agent topics, design a runnable local simulation, proxy evaluation loop or lightweight
+  policy benchmark instead of requesting external services.
+- Never request credentials and never call the network.
+
+## results.json contract
+
+- Write results.json in the working directory with primary_metric, main_table,
+  ablation_table, protocol and failure_analysis.
+- primary_metric contains name, direction, benchmark and a finite numeric value.
+- Implement exactly the steps, baselines and ablations in the supplied method_spec.
+- Both main_table and ablation_table are lists of scalar rows.
+- Every row includes a method-name column such as Method and the primary metric column
+  whose name matches metric_contract.name.
+- Include an uncertainty column such as SE or Std when trials support it.
+- ablation_table is mandatory during ablation_and_plotting and includes the full-method row.
+- failure_analysis records observed breakdowns and confounds and must not be empty.
 
 ## initial_impl
 

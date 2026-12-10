@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from .context_budget import trim_papers
 from .llm import visual_review_skipped
 from .tree import dump
 from .writeup import SECTIONS
@@ -10,13 +11,43 @@ SCORES = {"Originality": 4, "Quality": 4, "Clarity": 4, "Significance": 4,
 
 HARD_FLOOR_DIMENSIONS = ("Originality", "Quality", "Clarity", "Significance")
 
+SECTION_ALIASES = {
+    "abstract": "Abstract", "摘要": "Abstract",
+    "introduction": "Introduction", "引言": "Introduction", "绪论": "Introduction",
+    "related work": "Related Work", "相关工作": "Related Work", "文献综述": "Related Work",
+    "method": "Method", "方法": "Method", "方法设计": "Method",
+    "experiments & results": "Experiments & Results", "实验": "Experiments & Results",
+    "实验设置": "Experiments & Results", "实验与结果": "Experiments & Results",
+    "结果分析": "Experiments & Results",
+    "discussion & limitations": "Discussion & Limitations", "讨论": "Discussion & Limitations",
+    "局限性": "Discussion & Limitations", "讨论与局限性": "Discussion & Limitations",
+    "conclusion": "Conclusion", "结论": "Conclusion", "总结": "Conclusion",
+}
+
+
+def is_accepted_decision(decision):
+    """Recognize English and Chinese accept-style verdicts."""
+    text = str(decision or "")
+    lowered = text.casefold()
+    return (("accept" in lowered and "reject" not in lowered)
+            or (any(word in text for word in ("接收", "录用", "通过"))
+                and not any(word in text for word in ("拒", "不予", "驳回"))))
+
+
+def is_hard_reject(decision):
+    """Recognize English and Chinese hard-reject verdicts."""
+    text = str(decision or "")
+    lowered = text.casefold()
+    return (("reject" in lowered and "borderline" not in lowered)
+            or (any(word in text for word in ("拒稿", "拒绝", "不予录用"))
+                and not any(word in text for word in ("边界", "弱"))))
+
 
 def enforce_decision_gate(scores, decision):
     """Never let a low-scoring review pass as Accept at the program level."""
     llm_decision = decision
     low_dimensions = [key for key in HARD_FLOOR_DIMENSIONS if scores.get(key, 0) < 2]
-    lowered = decision.casefold()
-    accepted = "accept" in lowered and "reject" not in lowered
+    accepted = is_accepted_decision(decision)
     if scores.get("Overall", 0) >= 6.0 and not low_dimensions:
         return decision, llm_decision, False
     if not accepted:
@@ -39,9 +70,12 @@ class ReviewerAgent:
         self.skills = skills
         self.root = Path(root)
 
-    def review(self, manuscript, papers, results, figures, *, round_number):
+    def review(self, manuscript, papers, results, figures, *, round_number, language=None):
         skill = self.skills.load("cold_review", "iclr_peer_review")
-        payload = {"paper": manuscript, "papers": papers, "results": results, "figures": figures}
+        payload = {"paper": manuscript, "papers": trim_papers(papers),
+                   "results": results, "figures": figures}
+        if language == "zh":
+            payload["language"] = "zh"
         if round_number == 1:
             panel = [
                 {**self._independent_review(f"cold_review_{name}", f"{skill}\n\n{focus}", payload),
@@ -149,7 +183,7 @@ def validate(review):
             not isinstance(value, str) or not value.strip() for value in review[name]
         ):
             raise ValueError(f"{name} must be a list of text entries")
-    section_map = {s.casefold(): s for s in SECTIONS}
+    section_map = {**SECTION_ALIASES, **{s.casefold(): s for s in SECTIONS}}
     weaknesses = review.get("Weaknesses")
     if not isinstance(weaknesses, list):
         raise ValueError("Each weakness requires a valid section, issue and recommendation")

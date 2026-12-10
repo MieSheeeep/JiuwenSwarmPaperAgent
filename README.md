@@ -1,5 +1,42 @@
 # Sci Agent
 
+## 一键启动网页客户端（Windows）
+
+双击仓库根目录的 `start_client.bat`。脚本会自动选择 `.venv\Scripts\python.exe` 或系统 `python`，
+启动本地服务，并在 2 秒后打开浏览器：
+
+~~~text
+http://127.0.0.1:8765
+~~~
+
+控制台提供五阶段进度、AI 思考日志、暂停并补充要求、断点续跑、任意阶段重复修改与 ZIP 打包下载。
+API 与模型密钥保存在项目根目录 `.sci_agent_local.json`，已加入 `.gitignore`，不会写入运行产物。
+
+## API Key 配置（请勿提交真实 Key）
+
+真实 Key 禁止写入源码、README、`start_client.bat` 或任何会被 Git 跟踪的文件。
+
+**方式一（推荐，网页端）：**
+
+1. 双击仓库根目录的 `start_client.bat` 启动控制台。
+2. 点击页面右上角「API 与模型设置」。
+3. 填入 API Key、API Base URL 和模型名称，点击保存。
+4. Key 只保存在项目根目录 `.sci_agent_local.json`；该文件已加入 `.gitignore`，不会进入 Git。
+
+**方式二（命令行/环境变量，当前终端生效）：**
+
+~~~powershell
+$env:API_KEY = "<你的 Key>"
+$env:API_BASE_URL = "https://api.deepseek.com/v1"   # 按服务商实际地址填写
+$env:MODEL_NAME = "deepseek-chat"
+~~~
+
+也兼容 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。可选视觉模型使用 `VISION_API_KEY`、
+`VISION_API_BASE_URL`、`VISION_MODEL_NAME`。
+
+验证配置：运行 `python -m sci_agent doctor`，`live_configured` 应显示为 `true`。
+如果误把 `.sci_agent_local.json` 提交到 Git，请立即删除该提交中的文件并更换 Key。
+
 这是 Sakana AI《The AI Scientist-v2》的四阶段渐进式树搜索（BFTS）轻量复现。原系统在 ICLR 2025 workshop 进行自动投稿评估。本项目使用本地串行搜索和下面的调度顺序。[原论文](https://arxiv.org/abs/2504.08066) · [官方实现](https://github.com/SakanaAI/AI-Scientist-v2) · [Workshop 实验](https://sakana.ai/ai-scientist-first-publication/)
 
 ## 快速开始

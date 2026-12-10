@@ -4,7 +4,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .context_budget import resolve_language, trim_idea, trim_papers
 from .literature import to_bibtex
+from .llm import BudgetExceededError
 from .tree import diff, dump
 
 
@@ -17,6 +19,15 @@ SECTIONS = (
     "Discussion & Limitations",
     "Conclusion",
 )
+SECTION_TITLES_ZH = {
+    "Abstract": "摘要",
+    "Introduction": "引言",
+    "Related Work": "相关工作",
+    "Method": "方法",
+    "Experiments & Results": "实验与结果",
+    "Discussion & Limitations": "讨论与局限性",
+    "Conclusion": "结论",
+}
 CITATION = re.compile(r"\\cite\{([^{}\n]+)\}|\[@([^\]\n]+)\]")
 CITE_KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]*")
 FIGURE_PATH = re.compile(r"figures/[a-zA-Z0-9][a-zA-Z0-9._-]*\.png")
@@ -38,8 +49,11 @@ class WriteupAgent:
         self.skills = skills
         self.root = Path(root)
 
-    def write(self, idea, papers, tree, results, figures, *, method_spec=None, analysis=None):
+    def write(self, idea, papers, tree, results, figures, *, method_spec=None, analysis=None,
+              literature_review=None, user_brief=None):
         self.title = " ".join(idea["title"].split())
+        self.papers = papers
+        self.language = resolve_language(idea.get("topic", self.title), user_brief)
         for figure in figures:
             if not FIGURE_PATH.fullmatch(figure) or not (self.root / figure).is_file():
                 raise ValueError(f"Invalid experiment figure: {figure}")
@@ -47,9 +61,12 @@ class WriteupAgent:
         best_path = [{key: nodes[node_id][key] for key in
                       ("node_id", "parent_id", "stage", "action", "status", "primary_metric", "rationale")}
                      for node_id in tree["best_path"]]
-        self.context = {"idea": idea, "papers": papers, "results": results, "figures": figures,
-                        "best_path": best_path, "stage_winners": tree["stage_winners"],
-                        "method_spec": method_spec, "analysis": analysis}
+        self.context = {"idea": trim_idea(idea), "papers": trim_papers(papers), "results": results,
+                        "figures": figures, "best_path": best_path,
+                        "stage_winners": tree["stage_winners"], "method_spec": method_spec,
+                        "analysis": analysis, "literature_review": literature_review,
+                        "user_brief": user_brief or {},
+                        "language": self.language}
         self.citation_keys = {paper["cite_key"] for paper in papers}
         if any(not CITE_KEY.fullmatch(key) for key in self.citation_keys):
             raise ValueError("Literature contains an invalid BibTeX key")
@@ -63,6 +80,12 @@ class WriteupAgent:
 
     def _section(self, stage, skill, name, **context):
         payload = {**self.context, **context, "section": name}
+        papers = getattr(self, "papers", self.context.get("papers", []))
+        language = getattr(self, "language", "en")
+        payload["papers"] = (trim_papers(papers, keep_excerpt=True, excerpt_limit=1200)
+                             if name == "Related Work" else trim_papers(papers))
+        if language == "zh":
+            payload["language"] = "zh"
         answer = self.llm.complete(stage, skill, payload)
         try:
             return _validate_prose(answer, name, self.citation_keys)
@@ -70,12 +93,24 @@ class WriteupAgent:
             answer = self.llm.complete(stage, skill + f"\nCorrect the section: {exc}", payload)
             return _validate_prose(answer, name, self.citation_keys)
 
+    def _install_latex_assets(self):
+        for asset in ("iclr2025_conference.sty", "iclr2025_conference.bst",
+                      "fancyhdr.sty", "natbib.sty"):
+            source = ICLR_ASSETS / asset
+            if source.is_file():
+                shutil.copyfile(source, self.root / asset)
+
     def _export(self):
-        papers, results, figures = (self.context[key] for key in ("papers", "results", "figures"))
-        manuscript = _markdown(self.title, self.sections, papers, results, figures)
+        self._install_latex_assets()
+        papers = getattr(self, "papers", self.context.get("papers", []))
+        language = getattr(self, "language", "en")
+        results, figures = (self.context[key] for key in ("results", "figures"))
+        manuscript = _markdown(self.title, self.sections, papers, results, figures,
+                               language=language)
         (self.root / "paper.md").write_text(manuscript, encoding="utf-8", newline="\n")
-        (self.root / "paper.tex").write_text(_latex(self.title, self.sections, results, figures),
-                                             encoding="utf-8", newline="\n")
+        (self.root / "paper.tex").write_text(
+            _latex(self.title, self.sections, results, figures, language=language),
+            encoding="utf-8", newline="\n")
         return manuscript
 
     def refine(self, manuscript, weaknesses, *, round_number=1):
@@ -105,11 +140,7 @@ class WriteupAgent:
     def compile(self, enabled, timeout):
         status = {"status": "disabled", "repairs": 0}
         if enabled:
-            for asset in ("iclr2025_conference.sty", "iclr2025_conference.bst",
-                          "fancyhdr.sty", "natbib.sty"):
-                source_asset = ICLR_ASSETS / asset
-                if source_asset.is_file():
-                    shutil.copyfile(source_asset, self.root / asset)
+            self._install_latex_assets()
             source = self.root / "paper.tex"
             text = source.read_text(encoding="utf-8") if source.is_file() else ""
             has_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text))
@@ -160,6 +191,8 @@ class WriteupAgent:
                         answer = self.llm.complete("repair_latex", skill, {
                             "latex": source.read_text(encoding="utf-8"), "errors": errors[-12000:],
                         })
+                    except BudgetExceededError:
+                        raise
                     except (ValueError, RuntimeError, OSError) as exc:
                         log.write(f"Repair request failed: {exc}\n")
                         break
@@ -180,7 +213,8 @@ def _validate_prose(response, section, citation_keys):
         raise ValueError(f"{section} requires nonempty text")
 
     def format_citation(match):
-        keys = [key.strip().lstrip("@") for key in re.split(r"[,;]", match[1] or match[2])]
+        keys = [key.strip().lstrip("@")
+                for key in re.split(r"[,;，；]", match[1] or match[2])]
         unknown = set(keys) - citation_keys
         if unknown:
             raise ValueError("Unknown citation keys: " + ", ".join(sorted(unknown)))
@@ -195,7 +229,12 @@ def _validate_prose(response, section, citation_keys):
     return normalized
 
 
-def _experiment_tables(results):
+def _experiment_tables(results, language="en"):
+    if language == "zh":
+        return (
+            ("main", "主对比实验", results["main_table"]),
+            ("ablations", "消融实验", results["ablation_table"]),
+        )
     return (
         ("main", "Main comparison", results["main_table"]),
         ("ablations", "Ablation study", results["ablation_table"]),
@@ -213,34 +252,51 @@ def _figure_caption(figure):
     return Path(figure).stem.replace("_", " ").replace("-", " ").capitalize()
 
 
-def _primary_metric(results):
+def _primary_metric(results, language="en"):
     primary = results["primary_metric"]
+    if language == "zh":
+        preferred = {"min": "越低越好", "max": "越高越好"}[primary["direction"]]
+        return f"所选实验报告的主指标 {primary['name']} = {primary['value']}（{preferred}）。"
     preferred = {"min": "lower", "max": "higher"}[primary["direction"]]
     return f"The selected experiment reports {primary['name']} = {primary['value']} ({preferred} is better)."
 
 
-def _markdown(title, sections, papers, results, figures):
+def _markdown(title, sections, papers, results, figures, language="en"):
+    chinese = language == "zh"
     lines = [f"# {title}"]
     for name, text in sections.items():
-        lines.extend([f"## {name}", text])
+        heading = SECTION_TITLES_ZH.get(name, name) if chinese else name
+        lines.extend([f"## {heading}", text])
         if name == "Experiments & Results":
-            lines.append(_primary_metric(results))
-            lines.append("Table 1 summarizes the baseline comparisons. Table 2 reports the ablations.")
-            for index, (_, caption, rows) in enumerate(_experiment_tables(results), start=1):
-                lines.extend([f"**Table {index}. {caption}.**", _markdown_table(rows)])
+            if chinese:
+                lines.append(_primary_metric(results, "zh"))
+                lines.append("表 1 汇总了主对比实验结果，表 2 报告了消融实验结果。")
+            else:
+                lines.append(_primary_metric(results))
+                lines.append("Table 1 summarizes the baseline comparisons. Table 2 reports the ablations.")
+            for index, (_, caption, rows) in enumerate(_experiment_tables(results, language), start=1):
+                label = "表" if chinese else "Table"
+                lines.extend([f"**{label} {index}. {caption}.**", _markdown_table(rows)])
             if figures:
-                references = ", ".join(f"Figure {number}" for number in range(1, len(figures) + 1))
-                lines.append(f"The experiment plots are shown in {references}.")
+                if chinese:
+                    references = "、".join(f"图 {number}" for number in range(1, len(figures) + 1))
+                    lines.append(f"实验结果图见 {references}。")
+                else:
+                    references = ", ".join(f"Figure {number}" for number in range(1, len(figures) + 1))
+                    lines.append(f"The experiment plots are shown in {references}.")
             for index, path in enumerate(figures, start=1):
-                lines.append(f"![Figure {index}. {_figure_caption(path)}.]({path})")
+                if chinese:
+                    lines.append(f"![图 {index}. {_figure_caption(path)}.]({path})")
+                else:
+                    lines.append(f"![Figure {index}. {_figure_caption(path)}.]({path})")
 
     used = {key for text in sections.values() for match in CITATION.finditer(text)
-            for key in match[1].split(",")}
+            for key in (match[1] or match[2] or "").split(",") if key.strip()}
     if used:
-        lines.append("## References")
+        lines.append("## 参考文献" if chinese else "## References")
         for paper in papers:
             if paper["cite_key"] in used:
-                authors = ", ".join(paper["authors"])
+                authors = ("、".join(paper["authors"])) if chinese else (", ".join(paper["authors"]))
                 lines.append(f"[{paper['cite_key']}] {authors} ({paper['year']}). "
                              f"{paper['title']}. {paper['url']}")
     return "\n\n".join(lines) + "\n"
@@ -300,29 +356,55 @@ def _latex_table(label, caption, rows):
             r"\end{tabularx}", r"\end{table*}"]
 
 
-def _latex(title, sections, results, figures, *, bibliography="references", figure_prefix=""):
-    lines = [r"\documentclass{article}", r"\usepackage{iclr2025_conference}"]
+def _latex(title, sections, results, figures, *, bibliography="references", figure_prefix="",
+           language="en"):
+    chinese = language == "zh"
+    lines = [r"\documentclass{article}"]
     document_text = title + "\n".join(sections.values()) + str(results)
-    if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", document_text):
-        lines.append(r"\usepackage[UTF8,scheme=plain]{ctex}")
-    lines.extend([r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs}",
-                  rf"\title{{{_tex(title)}}}", r"\author{Anonymous authors}",
+    has_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", document_text))
+    if chinese:
+        lines.extend([
+            r"\usepackage[UTF8,scheme=plain]{ctex}",
+            r"\usepackage{iclr2025_conference}",
+            r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,natbib,hyperref}",
+            r"\renewcommand{\abstractname}{摘要}",
+            r"\renewcommand{\refname}{参考文献}",
+        ])
+    else:
+        lines.append(r"\usepackage{iclr2025_conference}")
+        if has_cjk:
+            lines.append(r"\usepackage[UTF8,scheme=plain]{ctex}")
+        lines.append(r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs}")
+    author = "匿名作者" if chinese else "Anonymous authors"
+    lines.extend([rf"\title{{{_tex(title)}}}", rf"\author{{{author}}}",
                   r"\begin{document}", r"\maketitle"])
     for name, text in sections.items():
+        section_title = SECTION_TITLES_ZH.get(name, name) if chinese else name
         if name == "Abstract":
             lines.extend([r"\begin{abstract}", _latex_prose(text), r"\end{abstract}"])
             continue
-        lines.extend([rf"\section{{{_tex(name)}}}", _latex_prose(text), ""])
+        lines.extend([rf"\section{{{_tex(section_title)}}}", _latex_prose(text), ""])
         if name == "Experiments & Results":
-            lines.extend([_tex(_primary_metric(results)),
-                          r"Table~\ref{tab:main} summarizes the baseline comparisons. "
-                          r"Table~\ref{tab:ablations} reports the ablations."])
-            for label, caption, rows in _experiment_tables(results):
+            if chinese:
+                lines.extend([
+                    _tex(_primary_metric(results, "zh")),
+                    r"表~\ref{tab:main} 汇总了主对比实验结果，表~\ref{tab:ablations} 报告了消融实验结果。",
+                ])
+            else:
+                lines.extend([_tex(_primary_metric(results)),
+                              r"Table~\ref{tab:main} summarizes the baseline comparisons. "
+                              r"Table~\ref{tab:ablations} reports the ablations."])
+            for label, caption, rows in _experiment_tables(results, language):
                 lines.extend(_latex_table(label, caption, rows))
             if figures:
-                references = ", ".join(rf"Figure~\ref{{fig:experiment-{n}}}"
-                                       for n in range(1, len(figures) + 1))
-                lines.append(f"The experiment plots are shown in {references}.")
+                if chinese:
+                    references = "、".join(rf"图~\ref{{fig:experiment-{n}}}"
+                                           for n in range(1, len(figures) + 1))
+                    lines.append(f"实验结果图见 {references}。")
+                else:
+                    references = ", ".join(rf"Figure~\ref{{fig:experiment-{n}}}"
+                                           for n in range(1, len(figures) + 1))
+                    lines.append(f"The experiment plots are shown in {references}.")
             for index, path in enumerate(figures, start=1):
                 lines.extend([r"\begin{figure}[tbp]", r"\centering",
                               rf"\includegraphics[width=\linewidth]{{{figure_prefix}{path}}}",

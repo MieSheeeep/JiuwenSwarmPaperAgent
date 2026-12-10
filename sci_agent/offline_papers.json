@@ -36,5 +36,47 @@
     "authors": ["Sebastian Raschka"],
     "year": 2018,
     "abstract": "This review compares evaluation and selection protocols for machine learning. It discusses holdout estimation, bootstrap uncertainty, cross-validation, and statistical testing, with particular attention to the constraints of small datasets."
+  },
+  {
+    "source_db": "offline_zh",
+    "cite_key": "zh2025_001",
+    "title": "基于语言推理和认知记忆的自动驾驶决策模型",
+    "authors": ["王祥", "谭国真", "彭衍飞"],
+    "year": 2025,
+    "venue": "吉林大学学报（工学版）",
+    "doi": "10.13229/j.cnki.jdxbgxb.20240606",
+    "cited_by_count": 0,
+    "language": "zh",
+    "reading_scope": "abstract",
+    "abstract": "该文将语言推理能力与认知记忆机制结合，用于自动驾驶场景下的决策建模，讨论记忆表征对连续驾驶任务中信息保持与决策一致性的作用。",
+    "topics": ["智能体", "大模型", "记忆", "认知记忆", "自动驾驶", "语言模型"]
+  },
+  {
+    "source_db": "offline_zh",
+    "cite_key": "zh2026_002",
+    "title": "大语言模型时代的主动对话系统：方法、评估与挑战综述",
+    "authors": ["Liu Jialing", "Zhang Xinjie", "Jin Qin"],
+    "year": 2026,
+    "venue": "中国图象图形学报",
+    "doi": "10.11834/jig.250601",
+    "cited_by_count": 0,
+    "language": "zh",
+    "reading_scope": "abstract",
+    "abstract": "该综述梳理大语言模型驱动的主动对话系统的方法体系、评估协议与主要挑战，重点关注上下文理解、对话状态维护与多轮交互中的信息组织。",
+    "topics": ["大语言模型", "大模型", "智能体", "上下文", "对话系统", "多轮交互"]
+  },
+  {
+    "source_db": "offline_zh",
+    "cite_key": "zh2026_003",
+    "title": "面向工业安全生产的检索增强生成方法",
+    "authors": ["任亚俊"],
+    "year": 2026,
+    "venue": "信息记录材料",
+    "doi": "10.16009/j.issn.1009-5624.2026.07.056",
+    "cited_by_count": 0,
+    "language": "zh",
+    "reading_scope": "abstract",
+    "abstract": "该文面向工业安全生产场景研究检索增强生成方法，讨论外部知识检索、上下文构建与生成结果一致性之间的关系，为专业领域知识注入提供参考。",
+    "topics": ["大语言模型", "大模型", "智能体", "上下文", "检索增强", "知识检索"]
   }
 ]

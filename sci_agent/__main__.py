@@ -1,7 +1,9 @@
 import argparse
 import importlib
 import json
+import shutil
 import sys
+import warnings
 from pathlib import Path
 
 
@@ -26,6 +28,12 @@ def main():
     run.add_argument("--max-total-tokens", type=int, default=None, help="Cap cumulative reported tokens")
     run.add_argument("--strict", action="store_true",
                      help="Fail immediately instead of degrading after writing")
+    stages = ["topic_breakdown", "literature", "method", "writing", "analysis"]
+    run.add_argument("--resume", action="store_true", help="Resume a paused run from disk")
+    run.add_argument("--start-from", choices=stages, default=None,
+                     help="Re-run from this five-stage point")
+    run.add_argument("--only-stage", choices=stages, default=None,
+                     help="Re-run only this five-stage point")
     web = commands.add_parser("web", help="Open the local research console")
     web.add_argument("--runs-dir", type=Path, default=Path("runs"))
     web.add_argument("--port", type=int, default=8765)
@@ -47,8 +55,21 @@ def main():
                 modules[name] = False
             else:
                 modules[name] = True
+        extractors = {}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            for name in ("fitz", "pypdf"):
+                try:
+                    importlib.import_module(name)
+                except (ImportError, OSError):
+                    extractors[name] = False
+                else:
+                    extractors[name] = True
+        tools = {name: shutil.which(name) is not None
+                 for name in ("xelatex", "pdflatex", "bibtex")}
         config = Config.from_env()
         print(json.dumps({"python": sys.executable, "dependencies": modules,
+                          "pdf_extractors": extractors, "latex_tools": tools,
                           **rails,
                           "offline_ready": sys.version_info >= (3, 11),
                           "live_configured": bool(config.api_key and config.model_name)}, indent=2))
@@ -74,7 +95,9 @@ def main():
                                  stage_budgets=args.stage_budgets, compile_pdf=args.compile_pdf,
                                  live_arxiv=args.live_arxiv, literature_file=args.literature_file,
                                  strict=args.strict, **budget)
-        summary = ResearchOrchestrator(config, args.output).run(reserved=args.reserved_output)
+        summary = ResearchOrchestrator(config, args.output).run(
+            reserved=args.reserved_output, resume=args.resume,
+            start_from=args.start_from, only_stage=args.only_stage)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Run failed: {exc}", file=sys.stderr)
         return 1

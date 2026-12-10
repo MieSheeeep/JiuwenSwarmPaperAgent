@@ -2,7 +2,10 @@
 
 ## search_terms
 
-- Return a JSON object with a queries list of two or three distinct strings.
+- Return a JSON object with queries_en and queries_zh, each a list of two or three distinct strings.
+- queries_en is used for arXiv and the OpenAlex international index.
+- queries_zh is used for the OpenAlex Chinese index; write standard Chinese academic terms there.
+- The legacy queries field remains accepted; if supplied, treat it as the combined list.
 - Use one broad query focused on the phenomenon or objective.
 - Use another focused on an established comparator or evaluation task.
 - Use a third when alternate terminology could uncover a separate research community.
@@ -10,6 +13,21 @@
 - Use keywords from the discipline. Omit arXiv field syntax and Boolean operators.
 - Favor retrievable terminology over a verbatim copy of a long research topic.
 - Do not return citations or imply retrieval has already occurred.
+- Never send Chinese-only keywords to arXiv; the code routes Chinese queries to OpenAlex only.
+
+## topic_breakdown
+
+- Return a JSON object with exactly these fields: problem, agent_axis, agent_link,
+  subquestions, variables, metric, constraints, risks, falsifiable_prediction.
+- problem, agent_link, metric and falsifiable_prediction are nonempty strings.
+- agent_axis must be exactly one of: "context_engineering", "memory_engine", "self_evolution".
+- agent_link states which step of an LLM agent loop the method changes.
+- subquestions, variables, constraints and risks are nonempty lists of nonempty strings.
+- metric names the primary measurable outcome used by later experiment stages.
+- falsifiable_prediction states a comparator and an expected direction.
+- Do not add extra top-level fields.
+- When user_brief.language is "zh", write every natural-language field in fluent Chinese while
+  keeping JSON keys and the agent_axis enum in English.
 
 ## candidate_ideas
 
@@ -29,7 +47,8 @@
 - Include title, problem, hypothesis, method_design, baselines, ablation_plan and evaluation_metric.
 - title, problem, hypothesis and method_design are nonempty strings.
 - baselines and ablation_plan are nonempty lists of strings.
-- evaluation_metric is an object containing name, direction (min or max), and benchmark.
+- evaluation_metric is an object containing name, direction (min or max), benchmark
+  and an optional nonnegative numeric min_delta.
 - benchmark identifies the fixed evaluation split, budget and protocol across downstream stages.
 
 ## novelty_search
