@@ -565,203 +565,204 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sci Agent | Research Console</title>
+<title>JiuwenSwarm · 自动科研实验台 | 科研控制台</title>
 <style>
 :root {
   color-scheme: light;
-  --background: #f4f3ed;
-  --surface: #fffef9;
-  --ink: #172920;
-  --muted: #4f6258;
-  --line: #d7ded3;
-  --accent: #245c49;
-  --accent-dark: #153f32;
-  --wash: #e7efe5;
-  --error: #913525;
+  --background: #f8fafc;
+  --surface: #ffffff;
+  --ink: #0f172a;
+  --muted: #475569;
+  --line: #e2e8f0;
+  --accent: #0f766e;
+  --accent-dark: #115e59;
+  --wash: #f0fdfa;
+  --wash-neutral: #f1f5f9;
+  --error: #b91c1c;
+  --warn: #b45309;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
 }
 * { box-sizing: border-box; }
 body {
   margin: 0;
   background: var(--background);
   color: var(--ink);
-  font: 15px/1.6 "Instrument Sans", "Segoe UI", sans-serif;
+  font: 14px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 }
-main { max-width: 1260px; margin: 0 auto; padding: 30px clamp(18px, 5vw, 68px) 68px; }
+main { max-width: 1380px; margin: 0 auto; padding: 18px clamp(16px, 3vw, 32px) 56px; }
 h1, h2, h3, p { margin: 0; }
-h1, h2 {
-  font-family: "Instrument Serif", Georgia, serif;
-  font-weight: 400;
-  line-height: 1.12;
-}
-h1 { font-size: clamp(40px, 7vw, 72px); letter-spacing: -.055em; margin: 25px 0 27px; }
-h2 { font-size: clamp(27px, 4vw, 41px); letter-spacing: -.035em; }
-h3 { font-size: 16px; line-height: 1.45; }
+h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); }
+h3 { font-size: 14px; font-weight: 700; color: var(--ink); }
 a { color: var(--accent-dark); text-underline-offset: 3px; }
-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.brand { color: var(--accent-dark); font-weight: 750; }
-.brand::before {
-  content: "";
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 9px;
-  background: var(--accent);
-  border-radius: 50% 50% 50% 0;
+header.topbar {
+  display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  margin-bottom: 14px;
 }
-.history { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-#history { width: clamp(125px, 26vw, 270px); }
+.brand-block { display: flex; align-items: center; gap: 10px; }
+.brand-dot { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); flex-shrink: 0; }
+.brand-sub { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.history { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#history { width: clamp(180px, 24vw, 300px); min-height: 36px; font-weight: 500; color: var(--ink); }
+.kpi-strip {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px;
+}
+.kpi-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+  display: grid; gap: 4px;
+}
+.kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.kpi-value { font-size: 20px; font-weight: 700; font-family: var(--mono); color: var(--ink); line-height: 1.25; }
+.kpi-sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.workbench-panel {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
+  margin-bottom: 14px;
+}
 form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, .26fr) auto;
-  align-items: end;
-  gap: 11px 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: clamp(16px, 3vw, 27px);
-  box-shadow: 0 3px 12px #1729200a;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 12px 14px;
 }
-label { display: grid; gap: 6px; font-size: 13px; font-weight: 650; }
-input, select, button { color: inherit; font: inherit; }
-input:not([type=checkbox]), select, .primary {
-  min-width: 0;
-  min-height: 44px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 7px;
-  padding: 8px 12px;
+.span-2 { grid-column: span 2; }
+.span-full, .topic { grid-column: 1 / -1; }
+label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; color: var(--muted); }
+input, select, textarea, button { color: var(--ink); font: inherit; }
+input:not([type=checkbox]), select, textarea {
+  min-width: 0; min-height: 36px; border: 1px solid var(--line); background: var(--surface);
+  border-radius: 7px; padding: 6px 10px; font-size: 13px;
 }
-button { cursor: pointer; }
+textarea { min-height: 64px; resize: vertical; }
+button, .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; padding: 6px 13px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+button:hover { background: var(--wash-neutral); border-color: #cbd5e1; }
 .primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 700;
-  padding-inline: 23px;
+  background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; padding-inline: 18px;
 }
-.primary:hover { background: var(--accent-dark); }
+.primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
 .primary:disabled { opacity: .65; cursor: wait; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.check { display: flex; align-items: center; gap: 8px; width: fit-content; color: var(--muted); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.check { display: flex; align-items: center; gap: 7px; width: fit-content; color: var(--ink); font-weight: 500; font-size: 13px; }
 input[type=checkbox] { margin: 0; accent-color: var(--accent); }
 .source-options {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 18px;
-  border: 1px dashed var(--line);
-  border-radius: 8px;
-  padding: 8px 12px;
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; background: var(--background);
 }
-.source-options legend { padding: 0 6px; font-size: 13px; font-weight: 650; }
+.source-options legend { padding: 0 6px; font-size: 12px; font-weight: 650; color: var(--muted); }
 .source-options.disabled { opacity: .55; }
 .source-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-.source-badge.arxiv { background: #fdecec; color: #a12a20; }
-.source-badge.openalex_intl { background: #e6eefb; color: #1e4f9c; }
-.source-badge.openalex_zh { background: #f1e9fb; color: #6b3fa0; }
-.source-badge.file { background: #ececec; color: #555; }
-.source-badge.offline_fixture, .source-badge.offline_zh { background: #e7efe5; color: #245c49; }
+.source-badge.arxiv { background: #fef2f2; color: #991b1b; }
+.source-badge.openalex_intl { background: #eff6ff; color: #1d4ed8; }
+.source-badge.openalex_zh { background: #f5f3ff; color: #6d28d9; }
+.source-badge.file { background: #f1f5f9; color: #475569; }
+.source-badge.offline_fixture, .source-badge.offline_zh { background: var(--wash); color: var(--accent-dark); }
 .use-tag { font-size: 12px; color: var(--accent-dark); }
-.status { color: var(--muted); margin: 12px 0 22px; min-height: 24px; overflow-wrap: anywhere; }
+.status-banner {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 14px; border-radius: 8px; background: var(--wash-neutral); border: 1px solid var(--line);
+  margin-bottom: 12px; font-size: 13px;
+}
+.status { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
 .status[data-state=failed] { color: var(--error); }
 nav {
-  display: flex;
-  gap: clamp(9px, 3vw, 33px);
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  margin-bottom: 20px;
+  display: flex; gap: 6px; border-bottom: 1px solid var(--line); overflow-x: auto; margin-bottom: 16px;
 }
 nav button {
-  border: 0;
-  border-bottom: 3px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 650;
-  padding: 12px 3px;
-  white-space: nowrap;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+  color: var(--muted); font-size: 13px; font-weight: 650; padding: 10px 12px; min-height: auto; white-space: nowrap;
 }
+nav button:hover { background: transparent; color: var(--ink); }
 nav button[aria-selected=true] { color: var(--accent-dark); border-color: var(--accent); }
 [hidden] { display: none !important; }
 .card {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  padding: clamp(17px, 3vw, 28px);
+  min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  padding: 16px 18px;
 }
-.stack { display: grid; gap: 13px; }
-.heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.stack { display: grid; gap: 14px; }
+.heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .muted, small, figcaption { color: var(--muted); }
-.source { font-size: 13px; }
+.source { font-size: 12px; font-family: var(--mono); }
 .papers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.papers h3 { margin-bottom: 5px; }
-.papers details { margin-top: 12px; }
-summary { cursor: pointer; font-weight: 650; color: var(--accent-dark); }
-.record { margin: 0; overflow-wrap: anywhere; }
-.record dt { margin-top: 15px; font-weight: 700; }
+.papers h3 { margin-bottom: 4px; }
+.papers details { margin-top: 10px; }
+summary { cursor: pointer; font-weight: 650; color: var(--accent-dark); font-size: 13px; }
+.record { margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+.record dt { margin-top: 10px; font-weight: 700; color: var(--ink); }
 .record dd { margin: 2px 0 0; }
-.record .record dt { margin-top: 6px; color: var(--muted); }
+.record .record dt { margin-top: 5px; color: var(--muted); }
 .record p { white-space: pre-wrap; }
-.record ul { margin: 5px 0; padding-left: 21px; }
-.record li + li { margin-top: 7px; }
-.split { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 13px; align-items: start; }
-.controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.record ul { margin: 4px 0; padding-left: 18px; }
+.record li + li { margin-top: 5px; }
+.split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .controls a { font-size: 13px; font-weight: 650; }
-.results { display: grid; gap: 15px; }
+.results { display: grid; gap: 12px; }
 .table-scroll { overflow: auto; }
-table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 7px 10px; border: 1px solid var(--line); }
-th { background: var(--wash); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 9px; border: 1px solid var(--line); }
+th { background: var(--wash-neutral); font-weight: 650; }
 pre {
-  margin: 10px 0 0;
-  max-height: 460px;
-  padding: 14px;
-  overflow: auto;
-  border-radius: 7px;
-  background: var(--background);
-  font: 12px/1.55 "IBM Plex Mono", Consolas, monospace;
+  margin: 8px 0 0; max-height: 440px; padding: 12px; overflow: auto; border-radius: 7px;
+  background: #0f172a; color: #e2e8f0; font: 12px/1.55 var(--mono);
 }
-.stage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-.branch { list-style: none; padding-left: 14px; border-left: 1px solid var(--line); }
-.branch button { display: flex; gap: 7px; align-items: center; margin: 5px 0; }
-.branch button[aria-pressed="true"] { outline: 2px solid var(--accent-dark); }
-.badge { border-radius: 12px; background: var(--wash); padding: 1px 7px; }
-.badge.buggy { color: var(--error); }
-.badge.ok { color: var(--accent-dark); }
-.addition { color: var(--accent-dark); }
-.removal { color: var(--error); }
+.stage-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.branch { list-style: none; padding-left: 12px; border-left: 2px solid var(--line); margin: 8px 0 0; }
+.branch button {
+  display: flex; gap: 6px; align-items: center; margin: 5px 0; padding: 4px 8px; min-height: 28px;
+  font-size: 12px; font-family: var(--mono); width: 100%; justify-content: space-between;
+}
+.branch button[aria-pressed="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent-dark); }
+.badge { border-radius: 999px; background: var(--wash-neutral); padding: 1px 7px; font-size: 11px; font-weight: 700; }
+.badge.buggy { background: #fef2f2; color: var(--error); }
+.badge.ok { background: var(--wash); color: var(--accent-dark); }
+.badge.champion { background: #fef3c7; color: #92400e; }
+.addition { color: #86efac; }
+.removal { color: #fca5a5; }
 figure { margin: 0; }
-figure img { display: block; width: 100%; border-radius: 4px; background: #fff; }
-figcaption { font-size: 13px; margin-top: 5px; }
-article { display: grid; gap: 14px; overflow-wrap: anywhere; }
-article h2 { margin: 9px 0 4px; }
-article h3 { font-size: 20px; margin-top: 8px; }
+figure img { display: block; width: 100%; border-radius: 6px; background: #fff; border: 1px solid var(--line); }
+figcaption { font-size: 12px; margin-top: 6px; }
+article { display: grid; gap: 12px; overflow-wrap: anywhere; }
+article h2 { margin: 10px 0 4px; }
+article h3 { font-size: 16px; margin-top: 6px; }
 article p { white-space: pre-line; }
-@media (max-width: 740px) {
-  .split, .papers { grid-template-columns: 1fr; }
-  form { grid-template-columns: minmax(0, 1fr) auto; }
-  .topic { grid-column: 1 / -1; }
-  .check { grid-column: 1 / -1; }
+.stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.stages span {
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+  font-size: 12px; font-weight: 650; text-align: center; background: var(--background); color: var(--muted);
 }
-.stages { display: flex; gap: 8px; flex-wrap: wrap; }
-.stages span { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
-.stages span.active { background: var(--accent); color: #fff; }
-.stages span.done { background: var(--wash); }
-.stages span.paused { border-color: #c7771a; color: #c7771a; }
-#run-progress { width: 100%; height: 12px; }
-.log { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
-.log .event { border-left: 3px solid var(--line); padding: 4px 8px; white-space: pre-wrap; }
-.log .event.thinking { border-color: #7a5cff; }
-.log .event.action { border-color: var(--accent); }
-.log .event.error { border-color: var(--error); }
-.log .event.paused { border-color: #c7771a; }
+.stages span.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stages span.done { background: var(--wash); border-color: #99f6e4; color: var(--accent-dark); }
+.stages span.paused { border-color: var(--warn); color: var(--warn); }
+#run-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.hitl-bar { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.log {
+  max-height: 240px; overflow: auto; display: flex; flex-direction: column; gap: 6px;
+  background: #0f172a; color: #cbd5e1; padding: 10px 12px; border-radius: 8px; font: 12px/1.5 var(--mono);
+  margin-top: 8px;
+}
+.log .event { border-left: 3px solid #334155; padding: 3px 8px; white-space: pre-wrap; }
+.log .event.thinking { border-color: #818cf8; }
+.log .event.action { border-color: #2dd4bf; }
+.log .event.error { border-color: #f87171; color: #fecaca; }
+.log .event.paused { border-color: #fbbf24; }
+.bfts-visual-card { display: grid; gap: 10px; }
+.bfts-visual-card img { max-height: 380px; width: auto; max-width: 100%; margin: 0 auto; }
+@media (max-width: 980px) {
+  .kpi-strip, .stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .split, .papers, .kpi-strip, .stage-grid, form { grid-template-columns: 1fr; }
+}
 @media print {
   @page { size: A4; margin: 20mm; }
-  header, h1, nav, #run, #status, #live-control, #ai-log, #downloads, #pdf-area,
-  #print-paper, #figures, #stages-panel, #review-panel, #experiments, #ideation,
-  #paper > .heading, #pdf-status { display: none !important; }
+  header, nav, .kpi-strip, #launch-workbench, #status-bar, #live-control, #terminal-box,
+  #downloads, #pdf-area, #print-paper, #figures, #stages-panel, #review-panel, #experiments,
+  #ideation, #paper > .heading, #pdf-status { display: none !important; }
   body { background: #fff; color: #000; }
   main { max-width: none; margin: 0; padding: 0; }
   #paper { display: block !important; }
@@ -819,181 +820,212 @@ article p { white-space: pre-line; }
 </head>
 <body>
 <main>
-  <header>
-    <div class="brand">Sci Agent · 自动科研智能体</div>
-    <label class="history">历史运行记录 <select id="history"><option value="">暂无运行记录</option></select></label>
-  </header>
-  <h1>科研控制台</h1>
-  <form id="run">
-    <label class="topic">研究主题
-      <input id="topic" required maxlength="1000" placeholder="例如：长程大模型智能体的自适应上下文压缩">
-    </label>
-    <label>运行模式
-      <select id="mode" name="mode"><option value="offline">离线演练</option><option value="live">真实模型 (Live)</option></select>
-    </label>
-    <label>Agent 技术方向
-      <select id="agent-axis" name="agent_axis">
-        <option value="auto">自动识别</option>
-        <option value="context_engineering">上下文工程</option>
-        <option value="memory_engine">记忆引擎</option>
-        <option value="self_evolution">自我演进</option>
-      </select>
-    </label>
-    <label>写作语言
-      <select id="language" name="language">
-        <option value="en">英文 ICLR 2025</option>
-        <option value="zh">中文学术论文</option>
-      </select>
-      <span id="language-hint" class="muted"></span>
-    </label>
-    <label>预算档位
-      <select id="budget" name="budget_preset">
-        <option value="quick">快速（9 节点 · 60 次 / 80 万 Token）</option>
-        <option value="standard" selected>标准（20 节点 · 120 次 / 200 万 Token）</option>
-        <option value="deep">深度广搜（30 节点 · 220 次 / 450 万 Token）</option>
-      </select>
-    </label>
-    <details id="hyperparams-box" class="hp-box">
-      <summary>高级科研与 BFTS 树搜索超参数（默认随档位填充，可按需微调） · 当前总节点上限：<strong id="bfts-total-nodes">20</strong> 个</summary>
-      <table class="hp-table" aria-label="BFTS 四子阶段超参数">
-        <thead>
-          <tr><th>BFTS 子阶段</th><th>最大扩展步数 (max_steps)</th><th>并行草稿数 (num_drafts)</th><th>最大调试深度 (max_debug_depth)</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>2.1 初始实现 (initial_impl)</td>
-            <td><input type="number" id="hp-initial_impl-max_steps" name="bfts_initial_impl_max_steps" min="1" max="30" value="5"></td>
-            <td><input type="number" id="hp-initial_impl-num_drafts" name="bfts_initial_impl_num_drafts" min="1" max="10" value="1"></td>
-            <td><input type="number" id="hp-initial_impl-max_debug_depth" name="bfts_initial_impl_max_debug_depth" min="0" max="6" value="2"></td>
-          </tr>
-          <tr>
-            <td>2.2 基线调优 (baseline_tuning)</td>
-            <td><input type="number" id="hp-baseline_tuning-max_steps" name="bfts_baseline_tuning_max_steps" min="1" max="30" value="5"></td>
-            <td><input type="number" id="hp-baseline_tuning-num_drafts" name="bfts_baseline_tuning_num_drafts" min="1" max="10" value="2"></td>
-            <td><input type="number" id="hp-baseline_tuning-max_debug_depth" name="bfts_baseline_tuning_max_debug_depth" min="0" max="6" value="2"></td>
-          </tr>
-          <tr>
-            <td>2.3 创新探索 (creative_research)</td>
-            <td><input type="number" id="hp-creative_research-max_steps" name="bfts_creative_research_max_steps" min="1" max="30" value="6"></td>
-            <td><input type="number" id="hp-creative_research-num_drafts" name="bfts_creative_research_num_drafts" min="1" max="10" value="3"></td>
-            <td><input type="number" id="hp-creative_research-max_debug_depth" name="bfts_creative_research_max_debug_depth" min="0" max="6" value="2"></td>
-          </tr>
-          <tr>
-            <td>2.4 消融与绘图 (ablation_and_plotting)</td>
-            <td><input type="number" id="hp-ablation_and_plotting-max_steps" name="bfts_ablation_and_plotting_max_steps" min="1" max="30" value="4"></td>
-            <td><input type="number" id="hp-ablation_and_plotting-num_drafts" name="bfts_ablation_and_plotting_num_drafts" min="1" max="10" value="1"></td>
-            <td><input type="number" id="hp-ablation_and_plotting-max_debug_depth" name="bfts_ablation_and_plotting_max_debug_depth" min="0" max="6" value="2"></td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="hp-grid">
-        <label>BFTS 节点选择策略
-          <select id="hp-selection-policy" name="selection_policy">
-            <option value="best_first" selected>最优优先 (Best-First · 原论文默认)</option>
-            <option value="ucb_explore">UCB 探索-利用 (防局部早熟)</option>
-          </select>
-        </label>
-        <label>每源文献检索篇数 (8-25)
-          <input type="number" id="hp-papers-per-source" name="papers_per_source" min="8" max="25" value="12">
-        </label>
-        <label>PDF 全文精读篇数 (0-20)
-          <input type="number" id="hp-pdf-fulltext-limit" name="pdf_fulltext_limit" min="0" max="20" value="8">
-        </label>
-        <label>PDF 正文摘录字数 (1000-30000)
-          <input type="number" id="hp-pdf-excerpt-chars" name="pdf_excerpt_chars" min="1000" max="30000" step="500" value="8000">
-        </label>
-        <label>单实验超时秒数 (30-1800)
-          <input type="number" id="hp-experiment-timeout" name="experiment_timeout" min="30" max="1800" step="30" value="180">
-        </label>
-        <label>LLM 调用上限 (10-1000)
-          <input type="number" id="hp-max-llm-calls" name="max_llm_calls" min="10" max="1000" step="10" value="120">
-        </label>
-        <label>Token 总上限 (5万-5000万)
-          <input type="number" id="hp-max-total-tokens" name="max_total_tokens" min="50000" max="50000000" step="100000" value="2000000">
-        </label>
+  <header class="topbar">
+    <div class="brand-block">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <div>
+        <h1>JiuwenSwarm · 自动科研实验台 <span class="brand-sub">科研控制台 · AI Scientist-v2 BFTS</span></h1>
       </div>
-      <div class="hp-bar">
-        <label class="check"><input type="checkbox" id="hp-review-ensemble-r2" name="review_ensemble_round2" checked> 复审同样启用三视角集成 + 元审稿</label>
-        <button id="hp-reset-preset" type="button">按当前档位重置超参数</button>
-      </div>
-    </details>
-    <label class="topic">详细需求与偏好
-      <textarea id="extra" name="extra_requirements" rows="3"
-        placeholder="重点对比某基线、侧重低延迟、必须包含消融、偏好英文术语等"></textarea>
-    </label>
-    <fieldset class="source-options" id="literature-sources">
-      <legend>文献来源（在线模式）</legend>
-      <label class="check"><input type="checkbox" id="src-arxiv" checked> arXiv 预印本</label>
-      <label class="check"><input type="checkbox" id="src-openalex-intl" checked> OpenAlex 国际顶会/期刊</label>
-      <label class="check"><input type="checkbox" id="src-openalex-zh" checked> OpenAlex 中文学术库</label>
-      <span id="source-hint" class="muted">离线模式仅使用内置书目</span>
-    </fieldset>
-    <label class="check"><input type="checkbox" id="compile-pdf" name="compile_pdf"> 完成后尝试本地编译 PDF
-      <span id="latex-hint" class="muted"></span></label>
-    <label class="topic">本地文献文件（.json / .xml / .atom / .bib，可选）
-      <input type="file" id="literature-file" accept=".json,.xml,.atom,.bib">
-    </label>
-    <button id="start" class="primary" type="submit">开始生成论文</button>
-    <label id="arxiv-option" class="check"><input type="checkbox" id="live-arxiv"> 离线模式下联网检索 arXiv 真实文献</label>
-  </form>
-  <p id="status" class="status" role="status">正在加载运行记录…</p>
-  <section class="card" id="live-control">
-    <div class="stages" id="five-stages">
-      <span data-stage="topic_breakdown">① 选题拆解</span>
-      <span data-stage="literature">② 文献调研</span>
-      <span data-stage="method">③ 方法设计</span>
-      <span data-stage="writing">④ 论文撰写</span>
-      <span data-stage="analysis">⑤ 结果分析</span>
     </div>
-    <progress id="run-progress" max="100" value="0"></progress>
-    <p id="run-stats" class="muted"></p>
-    <div class="controls">
-      <button id="pause-run" type="button">暂停并补充要求</button>
-      <input id="supplement-note" placeholder="实时追加要求…">
-      <button id="supplement-run" type="button">追加要求</button>
-      <button id="resume-run" type="button">补充要求并继续生成</button>
-      <button id="continue-failed" type="button" hidden>调整参数/补充思路并从失败阶段继续</button>
-      <select id="continue-budget" hidden>
-        <option value="">沿用当前预算</option>
-        <option value="quick">快速档位</option>
-        <option value="standard">标准档位</option>
-        <option value="deep">深度档位</option>
-      </select>
-      <button id="bundle-run" type="button">打包下载 ZIP</button>
+    <div class="toolbar">
+      <label class="history">实验批次 <select id="history"><option value="">暂无运行记录</option></select></label>
+      <button id="toggle-launch" type="button" class="primary">+ 新建实验</button>
+      <button id="bundle-run" type="button">导出 ZIP</button>
       <button id="settings-open" type="button">API 与模型设置</button>
     </div>
-    <div id="settings-panel" class="controls" hidden>
-      <input id="settings-key" placeholder="API Key（留空保留已存）">
-      <input id="settings-base" placeholder="Base URL">
-      <input id="settings-model" placeholder="Model Name">
-      <button id="settings-save" type="button">保存</button>
+  </header>
+
+  <section id="settings-panel" class="workbench-panel" hidden>
+    <div class="heading" style="margin-bottom:10px"><h3>模型与 API 配置</h3><span id="settings-result" class="muted source"></span></div>
+    <div class="controls">
+      <input id="settings-key" placeholder="API Key（留空保留已存）" style="min-width:220px">
+      <input id="settings-base" placeholder="Base URL（如 https://api.deepseek.com/v1）" style="min-width:260px">
+      <input id="settings-model" placeholder="Model Name（如 deepseek-chat）" style="min-width:180px">
+      <button id="settings-save" type="button" class="primary">保存配置</button>
       <button id="settings-test" type="button">测试连通性</button>
-      <p id="settings-result" class="muted"></p>
     </div>
   </section>
-  <section class="card">
-    <h2>AI 思考与执行日志</h2>
+
+  <section id="launch-workbench" class="workbench-panel">
+    <div class="heading" style="margin-bottom:12px">
+      <h2>新建科研实验配置</h2>
+      <span class="muted source">所有超参数均带默认值，可按实验需求直接调整</span>
+    </div>
+    <form id="run">
+      <label class="topic">研究主题 / 科学问题
+        <input id="topic" required maxlength="1000" placeholder="例如：长程大模型智能体的自适应上下文压缩与记忆调度">
+      </label>
+      <label>运行模式
+        <select id="mode" name="mode">
+          <option value="live">真实模型 (Live · 联网检索与实跑)</option>
+          <option value="offline">离线演练 (本地模拟测试 · 不消耗 API)</option>
+        </select>
+      </label>
+      <label>写作语言
+        <select id="language" name="language">
+          <option value="en">英文 ICLR 2025</option>
+          <option value="zh">中文学术论文</option>
+        </select>
+        <span id="language-hint" class="muted"></span>
+      </label>
+      <label class="span-2">实验规模预设（自动填充下方全部超参数）
+        <select id="budget" name="budget_preset">
+          <option value="quick">快速验证（9 节点 · 60 次 / 80 万 Token · 90s）</option>
+          <option value="standard" selected>标准科研（20 节点 · 120 次 / 200 万 Token · 180s）</option>
+          <option value="deep">深度广搜（30 节点 · 220 次 / 450 万 Token · 300s）</option>
+        </select>
+      </label>
+      <details id="hyperparams-box" class="hp-box" open>
+        <summary>BFTS 树搜索与实验超参数矩阵（可逐项自定义） · 当前总节点上限：<strong id="bfts-total-nodes">20</strong> 个</summary>
+        <table class="hp-table" aria-label="BFTS 四子阶段超参数">
+          <thead>
+            <tr><th>BFTS 子阶段</th><th>最大扩展步数 (max_steps)</th><th>并行草稿数 (num_drafts)</th><th>最大调试深度 (max_debug_depth)</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>2.1 初始实现 (initial_impl)</td>
+              <td><input type="number" id="hp-initial_impl-max_steps" name="bfts_initial_impl_max_steps" min="1" max="30" value="5"></td>
+              <td><input type="number" id="hp-initial_impl-num_drafts" name="bfts_initial_impl_num_drafts" min="1" max="10" value="1"></td>
+              <td><input type="number" id="hp-initial_impl-max_debug_depth" name="bfts_initial_impl_max_debug_depth" min="0" max="6" value="2"></td>
+            </tr>
+            <tr>
+              <td>2.2 基线调优 (baseline_tuning)</td>
+              <td><input type="number" id="hp-baseline_tuning-max_steps" name="bfts_baseline_tuning_max_steps" min="1" max="30" value="5"></td>
+              <td><input type="number" id="hp-baseline_tuning-num_drafts" name="bfts_baseline_tuning_num_drafts" min="1" max="10" value="2"></td>
+              <td><input type="number" id="hp-baseline_tuning-max_debug_depth" name="bfts_baseline_tuning_max_debug_depth" min="0" max="6" value="2"></td>
+            </tr>
+            <tr>
+              <td>2.3 创新探索 (creative_research)</td>
+              <td><input type="number" id="hp-creative_research-max_steps" name="bfts_creative_research_max_steps" min="1" max="30" value="6"></td>
+              <td><input type="number" id="hp-creative_research-num_drafts" name="bfts_creative_research_num_drafts" min="1" max="10" value="3"></td>
+              <td><input type="number" id="hp-creative_research-max_debug_depth" name="bfts_creative_research_max_debug_depth" min="0" max="6" value="2"></td>
+            </tr>
+            <tr>
+              <td>2.4 消融与绘图 (ablation_and_plotting)</td>
+              <td><input type="number" id="hp-ablation_and_plotting-max_steps" name="bfts_ablation_and_plotting_max_steps" min="1" max="30" value="4"></td>
+              <td><input type="number" id="hp-ablation_and_plotting-num_drafts" name="bfts_ablation_and_plotting_num_drafts" min="1" max="10" value="1"></td>
+              <td><input type="number" id="hp-ablation_and_plotting-max_debug_depth" name="bfts_ablation_and_plotting_max_debug_depth" min="0" max="6" value="2"></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="hp-grid">
+          <label>BFTS 节点选择策略
+            <select id="hp-selection-policy" name="selection_policy">
+              <option value="best_first" selected>最优优先 (Best-First · 原论文默认)</option>
+              <option value="ucb_explore">UCB 探索-利用 (防局部早熟)</option>
+            </select>
+          </label>
+          <label>每源文献检索篇数 (8-25)
+            <input type="number" id="hp-papers-per-source" name="papers_per_source" min="8" max="25" value="12">
+          </label>
+          <label>PDF 全文精读篇数 (0-20)
+            <input type="number" id="hp-pdf-fulltext-limit" name="pdf_fulltext_limit" min="0" max="20" value="8">
+          </label>
+          <label>PDF 正文摘录字数 (1000-30000)
+            <input type="number" id="hp-pdf-excerpt-chars" name="pdf_excerpt_chars" min="1000" max="30000" step="500" value="8000">
+          </label>
+          <label>单实验超时秒数 (30-1800)
+            <input type="number" id="hp-experiment-timeout" name="experiment_timeout" min="30" max="1800" step="30" value="180">
+          </label>
+          <label>LLM 调用上限 (10-1000)
+            <input type="number" id="hp-max-llm-calls" name="max_llm_calls" min="10" max="1000" step="10" value="120">
+          </label>
+          <label>Token 总上限 (5万-5000万)
+            <input type="number" id="hp-max-total-tokens" name="max_total_tokens" min="50000" max="50000000" step="100000" value="2000000">
+          </label>
+          <label>可选赛题方向标签（仅作 Prompt 提示）
+            <select id="agent-axis" name="agent_axis">
+              <option value="auto">自动识别（不强制指定）</option>
+              <option value="context_engineering">上下文工程</option>
+              <option value="memory_engine">记忆引擎</option>
+              <option value="self_evolution">自我演进</option>
+            </select>
+          </label>
+        </div>
+        <div class="hp-bar">
+          <label class="check"><input type="checkbox" id="hp-review-ensemble-r2" name="review_ensemble_round2" checked> 复审同样启用三视角集成 + 元审稿</label>
+          <button id="hp-reset-preset" type="button">按当前预设重置超参数</button>
+        </div>
+      </details>
+      <fieldset class="source-options" id="literature-sources">
+        <legend>文献检索来源（Live 模式）</legend>
+        <label class="check"><input type="checkbox" id="src-arxiv" checked> arXiv 预印本</label>
+        <label class="check"><input type="checkbox" id="src-openalex-intl" checked> OpenAlex 国际顶会/期刊</label>
+        <label class="check"><input type="checkbox" id="src-openalex-zh" checked> OpenAlex 中文学术库</label>
+        <span id="source-hint" class="muted">在线模式将按勾选来源联合检索</span>
+      </fieldset>
+      <label class="span-2">附加实验约束（可选）
+        <textarea id="extra" name="extra_requirements" rows="2"
+          placeholder="例如：必须包含特定基线对比、报告多随机种子方差、控制计算复杂度等"></textarea>
+      </label>
+      <label class="span-2">本地文献导入（.json / .xml / .atom / .bib，可选）
+        <input type="file" id="literature-file" accept=".json,.xml,.atom,.bib">
+      </label>
+      <div class="span-full controls" style="justify-content:space-between">
+        <div class="controls">
+          <label class="check"><input type="checkbox" id="compile-pdf" name="compile_pdf"> 完成后本地编译 ICLR PDF <span id="latex-hint" class="muted"></span></label>
+          <label id="arxiv-option" class="check" hidden><input type="checkbox" id="live-arxiv"> 离线演练时联网检索 arXiv</label>
+        </div>
+        <button id="start" class="primary" type="submit">启动自动科研流水线</button>
+      </div>
+    </form>
+  </section>
+
+  <div id="status-bar" class="status-banner">
+    <p id="status" class="status" role="status">正在加载运行记录…</p>
+    <span id="run-stats" class="muted source"></span>
+  </div>
+
+  <section id="kpi-strip" class="kpi-strip" aria-label="科研实验核心指标">
+    <div class="kpi-card"><span class="kpi-label">多源文献与精读</span><span id="kpi-lit" class="kpi-value">—</span><span id="kpi-lit-sub" class="kpi-sub">等待加载</span></div>
+    <div class="kpi-card"><span class="kpi-label">BFTS 实验树搜索</span><span id="kpi-bfts" class="kpi-value">—</span><span id="kpi-bfts-sub" class="kpi-sub">等待加载</span></div>
+    <div class="kpi-card"><span class="kpi-label">论文与图表交付</span><span id="kpi-paper" class="kpi-value">—</span><span id="kpi-paper-sub" class="kpi-sub">等待加载</span></div>
+    <div class="kpi-card"><span class="kpi-label">多视角同行评审</span><span id="kpi-review" class="kpi-value">—</span><span id="kpi-review-sub" class="kpi-sub">等待加载</span></div>
+  </section>
+
+  <section class="card" id="live-control" style="margin-bottom:14px">
+    <div class="stages" id="five-stages">
+      <span data-stage="topic_breakdown" title="点击可针对本阶段发起修订">① 选题与假说</span>
+      <span data-stage="literature" title="点击可针对本阶段发起修订">② 文献调研与精读</span>
+      <span data-stage="method" title="点击可针对本阶段发起修订">③ 方法设计与 BFTS 实验</span>
+      <span data-stage="analysis" title="点击可针对本阶段发起修订">④ 实验分析与图表</span>
+      <span data-stage="writing" title="点击可针对本阶段发起修订">⑤ 论文撰写与审稿</span>
+    </div>
+    <progress id="run-progress" max="100" value="0"></progress>
+    <details id="hitl-details" class="hitl-bar">
+      <summary>运行中干预 / 断点续跑控制（可选 · 点击上方任意阶段胶囊也可定向修订）</summary>
+      <div class="controls" style="margin-top:8px">
+        <button id="pause-run" type="button">暂停任务</button>
+        <input id="supplement-note" placeholder="输入中途补充实验要求…" style="min-width:240px">
+        <button id="supplement-run" type="button">追加要求</button>
+        <button id="resume-run" type="button">继续生成</button>
+        <button id="continue-failed" type="button" hidden>从失败阶段续跑</button>
+        <select id="continue-budget" hidden>
+          <option value="">沿用当前预设</option>
+          <option value="quick">快速预设</option>
+          <option value="standard">标准预设</option>
+          <option value="deep">深度预设</option>
+        </select>
+      </div>
+    </details>
+  </section>
+
+  <details id="terminal-box" class="card" style="margin-bottom:14px">
+    <summary>AI 实时推理与实验执行终端（点击展开日志）</summary>
     <div id="ai-log" class="log"></div>
-  </section>
+  </details>
+
   <nav role="tablist" aria-label="科研产物阶段">
-    <button id="ideation-tab" role="tab" aria-controls="ideation" aria-selected="true">阶段 1 · 文献与选题</button>
-    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="false" tabindex="-1">阶段 2 · 树搜索实验 (BFTS)</button>
-    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">阶段 3 · 论文与图表</button>
-    <button id="review-tab" role="tab" aria-controls="review-panel" aria-selected="false" tabindex="-1">阶段 4 · 模拟审稿与修订</button>
-    <button id="stages-tab" role="tab" aria-controls="stages-panel" aria-selected="false" tabindex="-1">五阶段产物索引</button>
+    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="true">BFTS 树搜索实验 (核心)</button>
+    <button id="ideation-tab" role="tab" aria-controls="ideation" aria-selected="false" tabindex="-1">文献调研与选题</button>
+    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">论文全文与图表</button>
+    <button id="review-tab" role="tab" aria-controls="review-panel" aria-selected="false" tabindex="-1">多视角审稿与修订</button>
+    <button id="stages-tab" role="tab" aria-controls="stages-panel" aria-selected="false" tabindex="-1">结构化产物索引</button>
   </nav>
-  <section id="ideation" class="stack" role="tabpanel" aria-labelledby="ideation-tab" tabindex="0">
-    <div class="split">
-      <div class="card"><h2>最终选定方案</h2><div id="idea-content"></div></div>
-      <div class="card"><h2>候选方案排名</h2><div id="candidates"></div></div>
-    </div>
-    <div class="heading"><h2>检索到的文献</h2><p id="source" class="muted source"></p></div>
-    <div id="query-rounds"></div>
-    <div id="paper-list" class="papers"><p class="muted">启动一次运行后，这里将展示检索到的文献。</p></div>
-  </section>
-  <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0" hidden>
-    <div class="heading"><h2>四阶段实验进化树</h2><p id="champion" class="source muted"></p></div>
+  <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0">
+    <div class="heading"><h2>四阶段渐进式 BFTS 实验进化树</h2><p id="champion" class="source muted"></p></div>
     <div id="bfts-config-summary" class="hp-bar muted"></div>
+    <div id="bfts-tree-visual" class="card bfts-visual-card" hidden></div>
     <div id="stage-tree" class="stage-grid"></div>
     <div class="split">
       <div class="card">
@@ -1001,6 +1033,15 @@ article p { white-space: pre-line; }
       </div>
       <div class="card results" id="results"></div>
     </div>
+  </section>
+  <section id="ideation" class="stack" role="tabpanel" aria-labelledby="ideation-tab" tabindex="0" hidden>
+    <div class="split">
+      <div class="card"><h2>最终选定研究方案</h2><div id="idea-content"></div></div>
+      <div class="card"><h2>候选方案评估排名</h2><div id="candidates"></div></div>
+    </div>
+    <div class="heading"><h2>多源检索与精读文献</h2><p id="source" class="muted source"></p></div>
+    <div id="query-rounds"></div>
+    <div id="paper-list" class="papers"><p class="muted">启动一次运行后，这里将展示检索到的文献。</p></div>
   </section>
   <section id="paper" class="stack" role="tabpanel" aria-labelledby="paper-tab" tabindex="0" hidden>
     <div class="heading"><h2>最终论文全文</h2><div id="downloads" class="controls"></div></div>
@@ -1219,7 +1260,11 @@ function showNode(data) {
       button.type = "button";
       button.dataset.nodeId = item.node_id;
       button.setAttribute("aria-pressed", item.node_id === activeNode);
-      button.append(node("span", item.status, "badge " + item.status));
+      const isChampion = item.node_id === champion;
+      const badgeClass = isChampion ? "badge champion" : "badge " + item.status;
+      const metricText = item.primary_metric && item.primary_metric.value != null
+        ? " · " + Number(item.primary_metric.value).toFixed(3) : "";
+      button.append(node("span", (isChampion ? "★ " : "") + item.status + metricText, badgeClass));
       button.onclick = () => {
         activeNode = item.node_id;
         showNode(data);
@@ -1518,8 +1563,26 @@ function showMethodStage(data) {
 }
 
 let eventSeq = 0;
-const stageLabels = {topic_breakdown: "① 选题拆解", literature: "② 文献调研",
-  method: "③ 方法设计", writing: "④ 论文撰写", analysis: "⑤ 结果分析"};
+const stageLabels = {topic_breakdown: "① 选题与假说", literature: "② 文献调研与精读",
+  method: "③ 方法设计与 BFTS 实验", analysis: "④ 实验分析与图表", writing: "⑤ 论文撰写与审稿"};
+const STAGE_ORDER_UI = ["topic_breakdown", "literature", "method", "analysis", "writing"];
+
+function updatePipelineProgress(status, fiveStage, progressPct, spentCalls, spentTokens) {
+  const isDone = status === "complete" || status === "needs_revision";
+  const pct = isDone ? 100 : (progressPct || 0);
+  byId("run-progress").value = pct;
+  const stageText = isDone ? "全流程已完成" : (stageLabels[fiveStage] || fiveStage || "准备中");
+  byId("run-stats").textContent = `${stageText} · LLM 调用 ${spentCalls || 0} 次 · Token ${(spentTokens || 0).toLocaleString()} · ${statusLabels[status] || status || ""}`;
+  const activeIdx = STAGE_ORDER_UI.indexOf(fiveStage);
+  for (const chip of byId("five-stages").children) {
+    const idx = STAGE_ORDER_UI.indexOf(chip.dataset.stage);
+    chip.classList.toggle("done", isDone || (activeIdx >= 0 && idx >= 0 && idx < activeIdx));
+    chip.classList.toggle("active", !isDone && chip.dataset.stage === fiveStage);
+    chip.classList.toggle("paused", status === "paused" && chip.dataset.stage === fiveStage);
+  }
+  const hitl = byId("hitl-details");
+  if (hitl && (status === "running" || status === "paused")) hitl.open = true;
+}
 
 async function postRun(action, payload = {}) {
   if (!activeRun) throw new Error("请先选择一个任务");
@@ -1543,14 +1606,8 @@ async function pollEvents() {
       }
       log.scrollTop = log.scrollHeight;
     }
-    byId("run-progress").value = data.progress_pct || 0;
-    byId("run-stats").textContent = "阶段：" + (stageLabels[data.five_stage] || data.five_stage) +
-      " · 调用 " + (data.spent_calls || 0) + " · Token " + (data.spent_tokens || 0) +
-      " · 状态 " + (data.status || "");
-    for (const chip of byId("five-stages").children) {
-      chip.classList.toggle("active", chip.dataset.stage === data.five_stage);
-      chip.classList.toggle("paused", data.status === "paused");
-    }
+    updatePipelineProgress(data.status, data.five_stage, data.progress_pct,
+                           data.spent_calls, data.spent_tokens);
   } catch (error) { /* transient during restart */ }
 }
 
@@ -1622,15 +1679,59 @@ for (const chip of byId("five-stages").children) {
   };
 }
 
+let launchToggledManually = false;
+byId("toggle-launch").onclick = () => {
+  launchToggledManually = true;
+  const panel = byId("launch-workbench");
+  panel.hidden = !panel.hidden;
+};
+
+function updateKpiStrip(data) {
+  const papers = data.papers || [];
+  const fullTextCount = papers.filter(p => p.reading_scope === "full_text_excerpt").length;
+  const acceptedCount = data.literature_summary?.accepted || 0;
+  byId("kpi-lit").textContent = `${papers.length} 篇`;
+  byId("kpi-lit-sub").textContent = `PDF 全文精读 ${fullTextCount} 篇` + (acceptedCount ? ` · 审查录用 ${acceptedCount} 篇` : "");
+
+  const nodes = data.tree?.nodes || [];
+  const okCount = nodes.filter(n => n.status === "ok").length;
+  const debugCount = nodes.filter(n => n.action === "debug").length;
+  const champion = data.tree?.champion?.node_id ?? data.tree?.champion;
+  const metric = data.results?.primary_metric;
+  byId("kpi-bfts").textContent = nodes.length ? `${nodes.length} 节点 (${okCount} 成功)` : "—";
+  byId("kpi-bfts-sub").textContent = champion
+    ? `Champion: ${champion}` + (metric ? ` · ${metric.name}=${Number(metric.value).toFixed(3)}` : "") + (debugCount ? ` · 调试修复 ${debugCount} 次` : "")
+    : "等待 BFTS 树搜索执行";
+
+  const figs = data.figures || [];
+  const hasPdf = (data.downloads || []).includes("paper.pdf");
+  const wordCount = data.paper ? data.paper.trim().split(/\s+/).length : 0;
+  byId("kpi-paper").textContent = `${figs.length} 图 · ${hasPdf ? "PDF 已编译" : (data.paper ? "LaTeX/MD" : "待生成")}`;
+  byId("kpi-paper-sub").textContent = wordCount ? `正文约 ${wordCount.toLocaleString()} 词` : "等待论文撰写";
+
+  const v1 = data.review_v1?.scores?.Overall;
+  const v2 = data.review_v2?.scores?.Overall;
+  const dec = data.review_v2?.decision || data.review_v2?.Decision || data.review_v1?.decision || "";
+  byId("kpi-review").textContent = v1 != null ? `${Number(v1).toFixed(1)} → ${v2 != null ? Number(v2).toFixed(1) : "—"}` : "—";
+  byId("kpi-review-sub").textContent = dec ? `终审结论：${dec}` : "等待三视角同行评审";
+}
+
 function render(data, path) {
   const {summary, papers, search, idea} = data;
+  if (!launchToggledManually && activeRun) {
+    byId("launch-workbench").hidden = true;
+  }
   const statusText = [summary.topic || data.id, statusLabels[summary.status] || summary.status || "启动中",
-    summary.language === "zh" ? "中文" : "英文", summary.stage, summary.error];
+    summary.language === "zh" ? "中文" : "英文", summary.error];
   byId("status").textContent = statusText.filter(Boolean).join(" · ");
   byId("status").dataset.state = summary.status;
+  updatePipelineProgress(summary.status, summary.five_stage, summary.progress_pct,
+                         data.progress?.spent_calls, data.progress?.spent_tokens);
+  updateKpiStrip(data);
   const failing = ["failed", "pruned", "needs_revision", "degraded"].includes(summary.status);
   byId("continue-failed").hidden = !failing;
   byId("continue-budget").hidden = !failing;
+  if (failing) byId("hitl-details").open = true;
   byId("continue-failed").dataset.stage = LEGACY_TO_FIVE[summary.failed_stage || summary.stage] || "method";
   showPapers(papers, search);
   const {candidates, ...selected} = idea ?? {};
@@ -1641,6 +1742,17 @@ function render(data, path) {
     collapsible("查看文献检索轮次", record({rounds: search.rounds}))
   ] : []));
   showNode(data);
+  const treeVis = byId("bfts-tree-visual");
+  if ((data.figures || []).includes("search_tree.png")) {
+    treeVis.hidden = false;
+    treeVis.replaceChildren(
+      node("div", "BFTS 四阶段搜索树拓扑可视化（点击图片可新窗口放大）", "muted source"),
+      imageFigure("search_tree.png", path, "Progressive 4-Stage Best-First Tree Search (BFTS) 演进拓扑图")
+    );
+  } else {
+    treeVis.hidden = true;
+    treeVis.replaceChildren();
+  }
   const hpBar = byId("bfts-config-summary");
   if (hpBar) {
     const sb = data.stage_budgets || {};
@@ -1676,7 +1788,8 @@ async function refresh(force = false) {
     const history = byId("history");
     history.replaceChildren(...(options.length ? options : [new Option("暂无运行记录", "")]));
     if (!activeRun) {
-      byId("status").textContent = "暂无科研运行记录，请在上方输入主题开始生成。";
+      byId("launch-workbench").hidden = false;
+      byId("status").textContent = "暂无科研运行记录，请在上方配置实验参数并启动流水线。";
       return;
     }
     history.value = activeRun;
@@ -1831,6 +1944,7 @@ byId("run").onsubmit = async event => {
     });
     activeRun = data.id;
     activeNode = "";
+    byId("launch-workbench").hidden = true;
     setTab(tabs[0]);
     await refresh(true);
   } catch (error) {
