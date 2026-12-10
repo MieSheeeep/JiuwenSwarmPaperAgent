@@ -18,7 +18,7 @@ class BudgetExceededError(RuntimeError):
 
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
-RETRY_DELAYS = (1.0, 2.0)
+RETRY_DELAYS = (1.0, 2.0, 4.0)
 
 
 def _payload_digest(payload):
@@ -221,7 +221,7 @@ class OpenAICompatibleLLM:
                     attempt += 1
                     continue
                 raise
-            except (URLError, TimeoutError):
+            except (URLError, TimeoutError, OSError):
                 if attempt < len(RETRY_DELAYS):
                     sleep(RETRY_DELAYS[attempt])
                     attempt += 1
