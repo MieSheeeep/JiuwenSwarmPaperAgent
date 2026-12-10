@@ -51,8 +51,16 @@ class IdeationAgent:
         def search(stage, payload):
             answer = self.llm.complete(stage, skill, payload)
             query_groups = _extract_query_groups(answer)
-            if not query_groups["legacy"] and "candidate" in payload:
-                fallback = [payload["candidate"]["title"]]
+            if not query_groups["legacy"]:
+                answer = self.llm.complete(
+                    stage,
+                    skill + "\nReturn a JSON object with a non-empty 'queries_en' array of 3-5 short search queries.",
+                    payload,
+                )
+                query_groups = _extract_query_groups(answer)
+            if not query_groups["legacy"]:
+                fallback = ([payload["candidate"]["title"]] if "candidate" in payload
+                            else [str(payload.get("topic") or topic)])
                 query_groups = _split_queries(fallback)
             queries = query_groups["legacy"]
             expression = arxiv_query(query_groups["en"]) if query_groups["en"] else ""
@@ -273,10 +281,21 @@ def _extract_query_groups(answer):
 def _extract_queries_flat(answer):
     if not isinstance(answer, dict):
         return None
-    for key in ("queries", "search_queries", "novelty_queries"):
-        value = answer.get(key)
-        if isinstance(value, list) and any(isinstance(x, str) and x.strip() for x in value):
-            return [x.strip() for x in value if isinstance(x, str) and x.strip()]
+    lower_map = {str(k).strip().casefold(): v for k, v in answer.items()}
+    for key in ("queries", "search_queries", "novelty_queries", "search_terms",
+                "terms", "keywords", "english_queries", "chinese_queries"):
+        value = lower_map.get(key)
+        if isinstance(value, list):
+            extracted = []
+            for item in value:
+                if isinstance(item, str) and item.strip():
+                    extracted.append(item.strip())
+                elif isinstance(item, dict):
+                    text = item.get("query") or item.get("term") or item.get("text")
+                    if isinstance(text, str) and text.strip():
+                        extracted.append(text.strip())
+            if extracted:
+                return extracted
     for value in answer.values():
         if isinstance(value, dict):
             nested = _extract_queries_flat(value)
