@@ -985,20 +985,28 @@ article p { white-space: pre-line; }
 
   <section class="card" id="live-control" style="margin-bottom:14px">
     <div class="stages" id="five-stages">
-      <span data-stage="topic_breakdown" title="点击可针对本阶段发起修订">① 选题与假说</span>
-      <span data-stage="literature" title="点击可针对本阶段发起修订">② 文献调研与精读</span>
-      <span data-stage="method" title="点击可针对本阶段发起修订">③ 方法设计与 BFTS 实验</span>
-      <span data-stage="analysis" title="点击可针对本阶段发起修订">④ 实验分析与图表</span>
-      <span data-stage="writing" title="点击可针对本阶段发起修订">⑤ 论文撰写与审稿</span>
+      <span data-stage="topic_breakdown" title="点击切换到「文献调研与选题」视图">① 选题与假说</span>
+      <span data-stage="literature" title="点击切换到「文献调研与选题」视图">② 文献调研与精读</span>
+      <span data-stage="method" title="点击切换到「BFTS 树搜索实验」视图">③ 方法设计与 BFTS 实验</span>
+      <span data-stage="analysis" title="点击切换到「论文全文与图表」视图">④ 实验分析与图表</span>
+      <span data-stage="writing" title="点击切换到「多视角审稿与修订」视图">⑤ 论文撰写与审稿</span>
     </div>
     <progress id="run-progress" max="100" value="0"></progress>
     <details id="hitl-details" class="hitl-bar">
-      <summary>运行中干预 / 断点续跑控制（可选 · 点击上方任意阶段胶囊也可定向修订）</summary>
+      <summary>运行控制与定向修订（仅运行中可暂停/追加；已完成可定向重跑某阶段）</summary>
       <div class="controls" style="margin-top:8px">
         <button id="pause-run" type="button">暂停任务</button>
-        <input id="supplement-note" placeholder="输入中途补充实验要求…" style="min-width:240px">
+        <input id="supplement-note" placeholder="输入补充要求或修订意见…" style="min-width:240px">
         <button id="supplement-run" type="button">追加要求</button>
         <button id="resume-run" type="button">继续生成</button>
+        <select id="revise-stage" aria-label="选择修订阶段">
+          <option value="topic_breakdown">修订阶段：① 选题与假说</option>
+          <option value="literature">修订阶段：② 文献调研</option>
+          <option value="method" selected>修订阶段：③ 方法与实验</option>
+          <option value="analysis">修订阶段：④ 结果分析</option>
+          <option value="writing">修订阶段：⑤ 论文与审稿</option>
+        </select>
+        <button id="revise-submit" type="button">按意见重跑所选阶段</button>
         <button id="continue-failed" type="button" hidden>从失败阶段续跑</button>
         <select id="continue-budget" hidden>
           <option value="">沿用当前预设</option>
@@ -1007,6 +1015,7 @@ article p { white-space: pre-line; }
           <option value="deep">深度预设</option>
         </select>
       </div>
+      <p id="hitl-feedback" class="muted source" style="margin-top:6px"></p>
     </details>
   </section>
 
@@ -1016,13 +1025,22 @@ article p { white-space: pre-line; }
   </details>
 
   <nav role="tablist" aria-label="科研产物阶段">
-    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="true">BFTS 树搜索实验 (核心)</button>
-    <button id="ideation-tab" role="tab" aria-controls="ideation" aria-selected="false" tabindex="-1">文献调研与选题</button>
-    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">论文全文与图表</button>
-    <button id="review-tab" role="tab" aria-controls="review-panel" aria-selected="false" tabindex="-1">多视角审稿与修订</button>
-    <button id="stages-tab" role="tab" aria-controls="stages-panel" aria-selected="false" tabindex="-1">结构化产物索引</button>
+    <button id="ideation-tab" role="tab" aria-controls="ideation" aria-selected="true">① 文献调研与选题</button>
+    <button id="experiments-tab" role="tab" aria-controls="experiments" aria-selected="false" tabindex="-1">② BFTS 树搜索实验</button>
+    <button id="paper-tab" role="tab" aria-controls="paper" aria-selected="false" tabindex="-1">③ 论文全文与图表</button>
+    <button id="review-tab" role="tab" aria-controls="review-panel" aria-selected="false" tabindex="-1">④ 多视角审稿与修订</button>
+    <button id="stages-tab" role="tab" aria-controls="stages-panel" aria-selected="false" tabindex="-1">⑤ 结构化产物索引</button>
   </nav>
-  <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0">
+  <section id="ideation" class="stack" role="tabpanel" aria-labelledby="ideation-tab" tabindex="0">
+    <div class="split">
+      <div class="card"><h2>最终选定研究方案</h2><div id="idea-content"></div></div>
+      <div class="card"><h2>候选方案评估排名</h2><div id="candidates"></div></div>
+    </div>
+    <div class="heading"><h2>多源检索与精读文献</h2><p id="source" class="muted source"></p></div>
+    <div id="query-rounds"></div>
+    <div id="paper-list" class="papers"><p class="muted">启动一次运行后，这里将展示检索到的文献。</p></div>
+  </section>
+  <section id="experiments" class="stack" role="tabpanel" aria-labelledby="experiments-tab" tabindex="0" hidden>
     <div class="heading"><h2>四阶段渐进式 BFTS 实验进化树</h2><p id="champion" class="source muted"></p></div>
     <div id="bfts-config-summary" class="hp-bar muted"></div>
     <div id="bfts-tree-visual" class="card bfts-visual-card" hidden></div>
@@ -1033,15 +1051,6 @@ article p { white-space: pre-line; }
       </div>
       <div class="card results" id="results"></div>
     </div>
-  </section>
-  <section id="ideation" class="stack" role="tabpanel" aria-labelledby="ideation-tab" tabindex="0" hidden>
-    <div class="split">
-      <div class="card"><h2>最终选定研究方案</h2><div id="idea-content"></div></div>
-      <div class="card"><h2>候选方案评估排名</h2><div id="candidates"></div></div>
-    </div>
-    <div class="heading"><h2>多源检索与精读文献</h2><p id="source" class="muted source"></p></div>
-    <div id="query-rounds"></div>
-    <div id="paper-list" class="papers"><p class="muted">启动一次运行后，这里将展示检索到的文献。</p></div>
   </section>
   <section id="paper" class="stack" role="tabpanel" aria-labelledby="paper-tab" tabindex="0" hidden>
     <div class="heading"><h2>最终论文全文</h2><div id="downloads" class="controls"></div></div>
@@ -1063,8 +1072,8 @@ article p { white-space: pre-line; }
     <div class="card"><h2>① 选题拆解（topic_breakdown.json）</h2><div id="stage-topic"></div></div>
     <div class="card"><h2>② 文献调研与审查（review.json / filtered.json）</h2><div id="stage-literature"></div></div>
     <div class="card"><h2>③ 方法设计（method_spec.json）</h2><div id="stage-method"></div></div>
-    <div class="card"><h2>⑤ 结果分析（analysis.json）</h2><div id="stage-analysis"></div></div>
-    <div class="card"><h2>④ 论文 LaTeX 源文件（ICLR 2025）</h2><div id="stage-tex"></div></div>
+    <div class="card"><h2>④ 结果分析（analysis.json）</h2><div id="stage-analysis"></div></div>
+    <div class="card"><h2>⑤ 论文 LaTeX 源文件（ICLR 2025）</h2><div id="stage-tex"></div></div>
   </section>
 </main>
 <script>
@@ -1268,7 +1277,6 @@ function showNode(data) {
       button.onclick = () => {
         activeNode = item.node_id;
         showNode(data);
-        byId("stage-tree").querySelector('[aria-pressed="true"]')?.focus();
       };
       row.append(button);
       if (group.some(child => child.parent_id === item.node_id)) row.append(branch(group, item));
@@ -1580,6 +1588,8 @@ function updatePipelineProgress(status, fiveStage, progressPct, spentCalls, spen
     chip.classList.toggle("active", !isDone && chip.dataset.stage === fiveStage);
     chip.classList.toggle("paused", status === "paused" && chip.dataset.stage === fiveStage);
   }
+  byId("pause-run").disabled = status !== "running";
+  byId("resume-run").disabled = status !== "paused";
   const hitl = byId("hitl-details");
   if (hitl && (status === "running" || status === "paused")) hitl.open = true;
 }
@@ -1611,25 +1621,45 @@ async function pollEvents() {
   } catch (error) { /* transient during restart */ }
 }
 
-byId("pause-run").onclick = () => postRun("pause").catch(error => byId("status").textContent = error.message);
-byId("supplement-run").onclick = () => postRun("supplement", {
-  note: byId("supplement-note").value, stage: ""})
-  .then(() => { byId("supplement-note").value = ""; byId("status").textContent = "已追加补充要求"; })
-  .catch(error => byId("status").textContent = error.message);
+const hitlMsg = text => { const el = byId("hitl-feedback"); if (el) el.textContent = text; };
+byId("pause-run").onclick = () => postRun("pause")
+  .then(() => hitlMsg("已发送暂停请求，将在当前步骤结束后暂停。"))
+  .catch(error => hitlMsg("操作失败：" + error.message));
+byId("supplement-run").onclick = () => {
+  const note = byId("supplement-note").value.trim();
+  if (!note) { hitlMsg("请先在输入框填写补充要求。"); return; }
+  postRun("supplement", {note, stage: ""})
+    .then(() => { byId("supplement-note").value = ""; hitlMsg("已追加补充要求，将在后续阶段生效。"); })
+    .catch(error => hitlMsg("操作失败：" + error.message));
+};
 byId("resume-run").onclick = () => postRun("resume")
-  .catch(error => byId("status").textContent = error.message);
+  .then(() => hitlMsg("已恢复运行…"))
+  .catch(error => hitlMsg("操作失败：" + error.message));
+byId("revise-submit").onclick = async () => {
+  if (!activeRun) return;
+  const instruction = byId("supplement-note").value.trim();
+  if (!instruction) { hitlMsg("请先在输入框填写修订意见，再点击重跑。"); return; }
+  const stage = byId("revise-stage").value;
+  try {
+    await postRun("revise", {stage, instruction, cascade: true});
+    byId("supplement-note").value = "";
+    hitlMsg("已提交定向修订，后台正在从所选阶段重新生成…");
+    refresh(true);
+  } catch (error) { hitlMsg("修订失败：" + error.message); }
+};
 byId("continue-failed").onclick = async () => {
   if (!activeRun) return;
-  const instruction = prompt("请补充调整思路或参数说明（将从失败阶段继续，保留前置阶段产物）：");
-  if (!instruction) return;
+  const instruction = byId("supplement-note").value.trim() || "调整参数并从失败阶段继续执行";
   const payload = {stage: byId("continue-failed").dataset.stage || "method",
                    instruction, cascade: true};
   const budget = byId("continue-budget").value;
   if (budget) payload.budget_preset = budget;
   try {
     await postRun("revise", payload);
-    byId("status").textContent = "已提交续修，正在从失败阶段继续生成…";
-  } catch (error) { byId("status").textContent = error.message; }
+    byId("supplement-note").value = "";
+    hitlMsg("已提交续跑，正在从失败阶段继续生成…");
+    refresh(true);
+  } catch (error) { hitlMsg("续跑失败：" + error.message); }
 };
 byId("bundle-run").onclick = () => {
   if (activeRun) window.open("/api/runs/" + encodeURIComponent(activeRun) + "/bundle.zip", "_blank");
@@ -1666,16 +1696,18 @@ byId("settings-test").onclick = async () => {
   } catch (error) { byId("settings-result").textContent = error.message; }
 };
 
+const STAGE_TO_TAB = {
+  topic_breakdown: "ideation-tab",
+  literature: "ideation-tab",
+  method: "experiments-tab",
+  analysis: "paper-tab",
+  writing: "review-tab",
+};
 for (const chip of byId("five-stages").children) {
-  chip.onclick = async () => {
-    if (!activeRun) return;
-    const instruction = prompt("请输入对「" + chip.textContent + "」的修改意见");
-    if (!instruction) return;
-    const cascade = confirm("是否级联更新后续阶段？确定=级联，取消=仅本阶段");
-    try {
-      await postRun("revise", {stage: chip.dataset.stage, instruction, cascade});
-      byId("status").textContent = "已提交修改，后台重新生成…";
-    } catch (error) { byId("status").textContent = error.message; }
+  chip.onclick = () => {
+    const targetId = STAGE_TO_TAB[chip.dataset.stage];
+    const targetTab = targetId ? byId(targetId) : null;
+    if (targetTab) setTab(targetTab);
   };
 }
 
@@ -1778,11 +1810,26 @@ function render(data, path) {
   showStages(data);
 }
 
+let lastRenderKey = "";
+function detailFingerprint(data) {
+  const s = data.summary || {};
+  return [
+    data.id, s.status, s.stage, s.five_stage, s.progress_pct,
+    (data.papers || []).length,
+    (data.tree?.nodes || []).length,
+    (data.figures || []).length,
+    (data.paper || "").length,
+    Boolean(data.review_v1), Boolean(data.review_v2),
+    data.progress?.spent_calls || 0,
+  ].join("|");
+}
+
 async function refresh(force = false) {
   const sequence = ++requestNumber;
   try {
     const runs = await request("/api/runs");
     if (sequence !== requestNumber) return;
+    const prevRun = activeRun;
     if (!runs.some(item => item.id === activeRun)) activeRun = runs[0]?.id ?? "";
     const options = runs.map(item => new Option(item.topic || item.id, item.id));
     const history = byId("history");
@@ -1792,6 +1839,11 @@ async function refresh(force = false) {
       byId("status").textContent = "暂无科研运行记录，请在上方配置实验参数并启动流水线。";
       return;
     }
+    if (prevRun && prevRun !== activeRun) {
+      eventSeq = 0;
+      byId("ai-log").replaceChildren();
+      lastRenderKey = "";
+    }
     history.value = activeRun;
     const current = runs.find(item => item.id === activeRun);
     const stamp = activeRun + "/" + current.status;
@@ -1799,14 +1851,26 @@ async function refresh(force = false) {
     const path = "/api/runs/" + encodeURIComponent(activeRun);
     const data = await request(path);
     if (sequence !== requestNumber) return;
-    render(data, path);
+    const key = detailFingerprint(data);
+    if (force || key !== lastRenderKey) {
+      render(data, path);
+      lastRenderKey = key;
+    }
     latestDetail = data.id + "/" + data.summary.status;
   } catch (error) {
     if (sequence === requestNumber) byId("status").textContent = error.message;
   }
 }
 
-byId("history").onchange = () => { activeRun = byId("history").value; activeNode = ""; refresh(true); };
+byId("history").onchange = () => {
+  activeRun = byId("history").value;
+  activeNode = "";
+  eventSeq = 0;
+  lastRenderKey = "";
+  byId("ai-log").replaceChildren();
+  refresh(true);
+  pollEvents();
+};
 const SOURCE_INPUTS = {arxiv: "src-arxiv", openalex_intl: "src-openalex-intl",
                        openalex_zh: "src-openalex-zh"};
 function updateSourceAvailability() {
