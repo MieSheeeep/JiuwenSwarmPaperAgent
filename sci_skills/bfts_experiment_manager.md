@@ -47,12 +47,18 @@
 - Make split logic, target construction and evaluation executable.
 - Add a simple sanity comparator with interpretable expected behavior.
 - Keep the benchmark fixed after the first working prototype.
+- Avoid trivial benchmark ceiling saturation: calibrate difficulty, budget pressure, and noise so
+  the initial baseline sits in an informative non-saturated range (e.g., 0.40-0.80 for [0, 1]
+  metrics, never >= 0.98) rather than maxing out at 1.0.
 - Record null and negative results instead of hiding them.
 - Choose the first working prototype once the initial drafts have executed.
 
 ## baseline_tuning
 
 - Start from the preceding winner and retain its benchmark and budget.
+- Report the tuned baseline's own score as primary_metric during baseline_tuning (do not already
+  enable the final proposed method here), and verify the baseline does not saturate at the metric
+  ceiling (>= 0.98 for [0, 1] metrics).
 - Draft distinct baseline configurations within a justified range.
 - Use the same candidate instances and paired seeds for fair comparisons.
 - Avoid retuning on a held-out set when validation data is available.

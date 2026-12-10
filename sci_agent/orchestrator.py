@@ -40,7 +40,7 @@ class ResearchOrchestrator:
         topic = self.config.topic.strip()
         if not topic:
             raise ValueError("A nonempty research topic is required")
-        if reserved:
+        if reserved and not resume:
             allowed = {entry.name for entry in self.output.iterdir()} if self.output.is_dir() else set()
             if not self.output.is_dir() or allowed - RESERVED_ALLOWED:
                 raise FileExistsError(self.output)
