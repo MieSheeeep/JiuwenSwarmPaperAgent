@@ -824,7 +824,7 @@ article p { white-space: pre-line; }
     <div class="brand-block">
       <span class="brand-dot" aria-hidden="true"></span>
       <div>
-        <h1>JiuwenSwarm · 自动科研实验台 <span class="brand-sub">科研控制台 · AI Scientist-v2 BFTS</span></h1>
+        <h1>JiuwenSwarm · 自动科研实验台 <span class="brand-sub">科研控制台 · Progressive BFTS</span></h1>
       </div>
     </div>
     <div class="toolbar">
@@ -911,7 +911,7 @@ article p { white-space: pre-line; }
         <div class="hp-grid">
           <label>BFTS 节点选择策略
             <select id="hp-selection-policy" name="selection_policy">
-              <option value="best_first" selected>最优优先 (Best-First · 原论文默认)</option>
+              <option value="best_first" selected>最优优先 (Best-First · 默认)</option>
               <option value="ucb_explore">UCB 探索-利用 (防局部早熟)</option>
             </select>
           </label>
