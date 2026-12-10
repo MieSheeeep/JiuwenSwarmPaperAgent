@@ -871,12 +871,12 @@ article p { white-space: pre-line; }
       <label class="span-2">实验规模预设（自动填充下方全部超参数）
         <select id="budget" name="budget_preset">
           <option value="quick">快速验证（9 节点 · 60 次 / 80 万 Token · 90s）</option>
-          <option value="standard" selected>标准科研（20 节点 · 120 次 / 200 万 Token · 180s）</option>
+          <option value="standard" selected>标准科研（22 节点 · 120 次 / 200 万 Token · 180s）</option>
           <option value="deep">深度广搜（30 节点 · 220 次 / 450 万 Token · 300s）</option>
         </select>
       </label>
       <details id="hyperparams-box" class="hp-box" open>
-        <summary>BFTS 树搜索与实验超参数矩阵（可逐项自定义） · 当前总节点上限：<strong id="bfts-total-nodes">20</strong> 个</summary>
+        <summary>BFTS 树搜索与实验超参数矩阵（可逐项自定义） · 当前总节点上限：<strong id="bfts-total-nodes">22</strong> 个</summary>
         <table class="hp-table" aria-label="BFTS 四子阶段超参数">
           <thead>
             <tr><th>BFTS 子阶段</th><th>最大扩展步数 (max_steps)</th><th>并行草稿数 (num_drafts)</th><th>最大调试深度 (max_debug_depth)</th></tr>
@@ -896,8 +896,8 @@ article p { white-space: pre-line; }
             </tr>
             <tr>
               <td>2.3 创新探索 (creative_research)</td>
-              <td><input type="number" id="hp-creative_research-max_steps" name="bfts_creative_research_max_steps" min="1" max="30" value="6"></td>
-              <td><input type="number" id="hp-creative_research-num_drafts" name="bfts_creative_research_num_drafts" min="1" max="10" value="3"></td>
+              <td><input type="number" id="hp-creative_research-max_steps" name="bfts_creative_research_max_steps" min="1" max="30" value="8"></td>
+              <td><input type="number" id="hp-creative_research-num_drafts" name="bfts_creative_research_num_drafts" min="1" max="10" value="2"></td>
               <td><input type="number" id="hp-creative_research-max_debug_depth" name="bfts_creative_research_max_debug_depth" min="0" max="6" value="2"></td>
             </tr>
             <tr>
@@ -1914,7 +1914,7 @@ let PRESETS = {
     stage_budgets: {
       initial_impl: {max_steps: 5, num_drafts: 1, max_debug_depth: 2},
       baseline_tuning: {max_steps: 5, num_drafts: 2, max_debug_depth: 2},
-      creative_research: {max_steps: 6, num_drafts: 3, max_debug_depth: 2},
+      creative_research: {max_steps: 8, num_drafts: 2, max_debug_depth: 2},
       ablation_and_plotting: {max_steps: 4, num_drafts: 1, max_debug_depth: 2},
     },
   },

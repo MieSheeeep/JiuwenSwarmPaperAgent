@@ -42,7 +42,7 @@ BUDGET_PRESETS = {
         "stage_budgets": {
             "initial_impl": {"max_steps": 5, "num_drafts": 1, "max_debug_depth": 2},
             "baseline_tuning": {"max_steps": 5, "num_drafts": 2, "max_debug_depth": 2},
-            "creative_research": {"max_steps": 6, "num_drafts": 3, "max_debug_depth": 2},
+            "creative_research": {"max_steps": 8, "num_drafts": 2, "max_debug_depth": 2},
             "ablation_and_plotting": {"max_steps": 4, "num_drafts": 1, "max_debug_depth": 2},
         },
     },

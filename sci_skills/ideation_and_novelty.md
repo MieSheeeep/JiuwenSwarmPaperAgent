@@ -48,7 +48,10 @@
 - title, problem, hypothesis and method_design are nonempty strings.
 - baselines and ablation_plan are nonempty lists of strings.
 - evaluation_metric is an object containing name, direction (min or max), benchmark
-  and an optional nonnegative numeric min_delta.
+  and an optional nonnegative numeric min_delta (default to 0.0 unless the user explicitly
+  specifies a threshold; do not guess an arbitrary high absolute min_delta before observing the
+  baseline scale and standard error—BFTS enforces strict improvement > 0 while downstream
+  analysis and peer review evaluate statistical significance and multi-metric trade-offs).
 - benchmark identifies the fixed evaluation split, budget and protocol across downstream stages.
 
 ## novelty_search
