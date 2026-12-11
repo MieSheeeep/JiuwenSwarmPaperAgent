@@ -968,7 +968,10 @@ article p { white-space: pre-line; }
           <label class="check"><input type="checkbox" id="compile-pdf" name="compile_pdf"> 完成后本地编译 ICLR PDF <span id="latex-hint" class="muted"></span></label>
           <label id="arxiv-option" class="check" hidden><input type="checkbox" id="live-arxiv"> 离线演练时联网检索 arXiv</label>
         </div>
-        <button id="start" class="primary" type="submit">启动自动科研流水线</button>
+        <div class="controls">
+          <span id="launch-error" class="muted source" style="color:var(--error)"></span>
+          <button id="start" class="primary" type="submit">启动自动科研流水线</button>
+        </div>
       </div>
     </form>
   </section>
@@ -1955,23 +1958,27 @@ function applyPresetToForm(name) {
   updateTotalNodes();
 }
 function collectHyperparams() {
+  const num = id => {
+    const v = parseInt(byId(id).value, 10);
+    return Number.isFinite(v) ? v : undefined;
+  };
   const stage_budgets = {};
   for (const key of STAGE_KEYS) {
     stage_budgets[key] = {
-      max_steps: parseInt(byId(`hp-${key}-max_steps`).value, 10),
-      num_drafts: parseInt(byId(`hp-${key}-num_drafts`).value, 10),
-      max_debug_depth: parseInt(byId(`hp-${key}-max_debug_depth`).value, 10),
+      max_steps: num(`hp-${key}-max_steps`),
+      num_drafts: num(`hp-${key}-num_drafts`),
+      max_debug_depth: num(`hp-${key}-max_debug_depth`),
     };
   }
   return {
     stage_budgets,
     selection_policy: byId("hp-selection-policy").value,
-    papers_per_source: parseInt(byId("hp-papers-per-source").value, 10),
-    pdf_fulltext_limit: parseInt(byId("hp-pdf-fulltext-limit").value, 10),
-    pdf_excerpt_chars: parseInt(byId("hp-pdf-excerpt-chars").value, 10),
-    experiment_timeout: parseInt(byId("hp-experiment-timeout").value, 10),
-    max_llm_calls: parseInt(byId("hp-max-llm-calls").value, 10),
-    max_total_tokens: parseInt(byId("hp-max-total-tokens").value, 10),
+    papers_per_source: num("hp-papers-per-source"),
+    pdf_fulltext_limit: num("hp-pdf-fulltext-limit"),
+    pdf_excerpt_chars: num("hp-pdf-excerpt-chars"),
+    experiment_timeout: num("hp-experiment-timeout"),
+    max_llm_calls: num("hp-max-llm-calls"),
+    max_total_tokens: num("hp-max-total-tokens"),
     review_ensemble_round2: byId("hp-review-ensemble-r2").checked,
   };
 }
@@ -1983,6 +1990,8 @@ for (const key of STAGE_KEYS) {
 byId("run").onsubmit = async event => {
   event.preventDefault();
   const button = byId("start");
+  const errEl = byId("launch-error");
+  if (errEl) errEl.textContent = "";
   const mode = byId("mode").value;
   button.disabled = true;
   try {
@@ -2010,10 +2019,18 @@ byId("run").onsubmit = async event => {
     });
     activeRun = data.id;
     activeNode = "";
+    eventSeq = 0;
+    lastRenderKey = "";
+    latestDetail = "";
+    launchToggledManually = false;
+    byId("ai-log").replaceChildren();
+    byId("terminal-box").open = true;
     byId("launch-workbench").hidden = true;
     setTab(tabs[0]);
     await refresh(true);
+    pollEvents();
   } catch (error) {
+    if (errEl) errEl.textContent = error.message;
     byId("status").textContent = error.message;
   } finally {
     button.disabled = false;
