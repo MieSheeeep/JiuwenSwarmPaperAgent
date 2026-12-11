@@ -407,6 +407,8 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
         lines.extend([
             r"\usepackage[UTF8,scheme=plain]{ctex}",
             r"\usepackage{iclr2025_conference}",
+            r"\iclrfinalcopy",
+            r"\lhead{}",
             r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,natbib,hyperref,placeins}",
             r"\renewcommand{\abstractname}{摘要}",
             r"\renewcommand{\refname}{参考文献}",
@@ -415,6 +417,8 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
         ])
     else:
         lines.append(r"\usepackage{iclr2025_conference}")
+        lines.append(r"\iclrfinalcopy")
+        lines.append(r"\lhead{}")
         if has_cjk:
             lines.append(r"\usepackage[UTF8,scheme=plain]{ctex}")
         lines.append(r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,placeins}")
