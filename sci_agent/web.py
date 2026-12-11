@@ -720,7 +720,10 @@ pre {
 .badge { border-radius: 999px; background: var(--wash-neutral); padding: 1px 7px; font-size: 11px; font-weight: 700; }
 .badge.buggy { background: #fef2f2; color: var(--error); }
 .badge.ok { background: var(--wash); color: var(--accent-dark); }
+.badge.stage-winner { background: #dbeafe; color: #1d4ed8; }
 .badge.champion { background: #fef3c7; color: #92400e; }
+.branch button.is-stage-winner { border-color: #93c5fd; background: #eff6ff; }
+.branch button.is-champion { border-color: #fcd34d; background: #fffbeb; }
 .addition { color: #86efac; }
 .removal { color: #fca5a5; }
 figure { margin: 0; }
@@ -1265,7 +1268,8 @@ function showNode(data) {
   if (!nodes.some(item => item.node_id === activeNode)) activeNode = champion ?? nodes.at(-1)?.node_id;
   byId("champion").textContent = champion ? "最终胜出实验节点：" + champion : "";
   const stages = data.tree.stages ?? (nodes.length ? [{id: "legacy", stage_best_node: champion}] : []);
-  function branch(group, parent) {
+  const stageWinners = data.tree.stage_winners ?? {};
+  function branch(group, parent, stageBest) {
     const list = node("ul", undefined, "branch");
     for (const item of group.filter(entry => parent ? entry.parent_id === parent.node_id :
       !group.some(candidate => candidate.node_id === entry.parent_id))) {
@@ -1275,16 +1279,20 @@ function showNode(data) {
       button.dataset.nodeId = item.node_id;
       button.setAttribute("aria-pressed", item.node_id === activeNode);
       const isChampion = item.node_id === champion;
-      const badgeClass = isChampion ? "badge champion" : "badge " + item.status;
+      const isStageWinner = !isChampion && stageBest && item.node_id === stageBest;
+      if (isChampion) button.classList.add("is-champion");
+      else if (isStageWinner) button.classList.add("is-stage-winner");
+      const badgeClass = isChampion ? "badge champion" : isStageWinner ? "badge stage-winner" : "badge " + item.status;
       const metricText = item.primary_metric && item.primary_metric.value != null
         ? " · " + Number(item.primary_metric.value).toFixed(3) : "";
-      button.append(node("span", (isChampion ? "★ " : "") + item.status + metricText, badgeClass));
+      const label = isChampion ? "★ 冠军" : isStageWinner ? "✓ 胜出" : item.status;
+      button.append(node("span", label + metricText, badgeClass));
       button.onclick = () => {
         activeNode = item.node_id;
         showNode(data);
       };
       row.append(button);
-      if (group.some(child => child.parent_id === item.node_id)) row.append(branch(group, item));
+      if (group.some(child => child.parent_id === item.node_id)) row.append(branch(group, item, stageBest));
       list.append(row);
     }
     return list;
@@ -1292,9 +1300,10 @@ function showNode(data) {
   byId("stage-tree").replaceChildren(...stages.map(stage => {
     const card = node("section", undefined, "card");
     card.append(node("h3", stageNames[stage.id] ?? "历史运行"));
+    const stageBest = stage.stage_best_node || stageWinners[stage.id] || null;
     if (stage.seed) card.append(node("p", "父种子：" + stage.seed, "muted"));
-    if (stage.stage_best_node) card.append(node("p", "本阶段胜出：" + stage.stage_best_node, "muted"));
-    card.append(branch(nodes.filter(item => (item.stage ?? "legacy") === stage.id)));
+    if (stageBest) card.append(node("p", "本阶段胜出：" + stageBest, "muted"));
+    card.append(branch(nodes.filter(item => (item.stage ?? "legacy") === stage.id), null, stageBest));
     return card;
   }));
   const selected = nodes.find(item => item.node_id === activeNode);
