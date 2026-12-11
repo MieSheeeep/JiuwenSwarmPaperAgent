@@ -4,7 +4,7 @@ import math
 
 from pathlib import Path
 
-from .context_budget import contains_cjk, resolve_language
+from .context_budget import contains_cjk, resolve_language, trim_papers
 from .literature import (arxiv_query, enrich_arxiv_papers, load_literature,
                          offline_literature, search_arxiv, search_multi_source, to_bibtex)
 from .control import brief_payload
@@ -138,8 +138,17 @@ class IdeationAgent:
         else:
             papers.update((_paper_key(item), item) for item in load_literature(literature_file))
         records = export()
+        def _select_prompt_papers(all_records, *, keep_excerpt, excerpt_limit, priority_keys=(), cap=30):
+            priority = set(priority_keys or ())
+            fulltext = [p for p in all_records if p.get("reading_scope") == "full_text_excerpt"]
+            matched = [p for p in all_records if p.get("cite_key") in priority and p not in fulltext]
+            rest = [p for p in all_records if p not in fulltext and p not in matched]
+            chosen = (fulltext + matched + rest)[:cap]
+            return trim_papers(chosen, keep_excerpt=keep_excerpt, excerpt_limit=excerpt_limit)
+
         candidates = call_with_schema_retry(
-            self.llm, "candidate_ideas", skill, {**context, "papers": records},
+            self.llm, "candidate_ideas", skill,
+            {**context, "papers": _select_prompt_papers(records, keep_excerpt=True, excerpt_limit=2500, cap=30)},
             _validate_candidates)
         for candidate in candidates:
             _validate_candidate(candidate)
@@ -148,14 +157,20 @@ class IdeationAgent:
 
         if literature_file is None:
             for candidate in candidates:
-                search("novelty_search", {**context, "candidate": candidate, "papers": records})
+                search("novelty_search", {
+                    **context, "candidate": candidate,
+                    "papers": _select_prompt_papers(records, keep_excerpt=False, excerpt_limit=0, cap=25),
+                })
             records = export()
         keys = {item["cite_key"] for item in records}
         for candidate in candidates:
             candidate_queries = [entry for entry in rounds if entry.get("candidate") == candidate["title"]]
+            hit_keys = [key for entry in candidate_queries for key in (entry.get("hits") or [])]
             reflection = call_with_schema_retry(
                 self.llm, "novelty_reflection", skill,
-                {**context, "candidate": candidate, "papers": records,
+                {**context, "candidate": candidate,
+                 "papers": _select_prompt_papers(records, keep_excerpt=True, excerpt_limit=2000,
+                                                 priority_keys=hit_keys, cap=35),
                  "candidate_search": candidate_queries},
                 lambda answer: _validate_reflection(answer, keys))
             scores = _normalize_scores(reflection.get("scores") or reflection)
