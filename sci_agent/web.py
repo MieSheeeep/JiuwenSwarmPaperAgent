@@ -1339,7 +1339,8 @@ function showResults(data, runUrl) {
     }
     if (failure_analysis) results.append(collapsible("失败分析", record(failure_analysis)));
   }
-  byId("figures").replaceChildren(...data.figures.map(filename => {
+  const paperFigures = (data.figures || []).filter(filename => filename !== "search_tree.png");
+  byId("figures").replaceChildren(...paperFigures.map(filename => {
     const card = node("div", undefined, "card");
     card.append(imageFigure(filename, runUrl, pretty(filename.replace(/\.png$/i, "").replaceAll("-", " "))));
     return card;

@@ -254,24 +254,47 @@ def _experiment_tables(results, language="en"):
     )
 
 
+def _format_cell(value):
+    if value is None:
+        return "—"
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float):
+        if abs(value) >= 100 and value.is_integer():
+            return str(int(value))
+        return f"{value:.4f}"
+    return str(value)
+
+
 def _table_rows(rows):
     columns = list(dict.fromkeys(key for row in rows for key in row))
-    cells = [[str(row[column]) if row.get(column) is not None else "—" for column in columns]
-             for row in rows]
+    cells = [[_format_cell(row.get(column)) for column in columns] for row in rows]
     return columns, cells
 
 
-def _figure_caption(figure):
+def _figure_caption(figure, language="en"):
+    stem = Path(figure).stem.lower()
+    if language == "zh":
+        zh_map = {
+            "comparison": "主对比实验结果",
+            "ablation": "消融实验结果",
+            "learning_curve": "学习曲线与收敛过程",
+            "sensitivity": "超参数敏感性分析",
+        }
+        for key, label in zh_map.items():
+            if key in stem:
+                return label
     return Path(figure).stem.replace("_", " ").replace("-", " ").capitalize()
 
 
 def _primary_metric(results, language="en"):
     primary = results["primary_metric"]
+    val = _format_cell(primary["value"])
     if language == "zh":
         preferred = {"min": "越低越好", "max": "越高越好"}[primary["direction"]]
-        return f"所选实验报告的主指标 {primary['name']} = {primary['value']}（{preferred}）。"
+        return f"所选实验报告的主指标 {primary['name']} = {val}（{preferred}）。"
     preferred = {"min": "lower", "max": "higher"}[primary["direction"]]
-    return f"The selected experiment reports {primary['name']} = {primary['value']} ({preferred} is better)."
+    return f"The selected experiment reports {primary['name']} = {val} ({preferred} is better)."
 
 
 def _markdown(title, sections, papers, results, figures, language="en"):
@@ -300,9 +323,9 @@ def _markdown(title, sections, papers, results, figures, language="en"):
                     lines.append(f"The experiment plots are shown in {references}.")
             for index, path in enumerate(figures, start=1):
                 if chinese:
-                    lines.append(f"![图 {index}. {_figure_caption(path)}.]({path})")
+                    lines.append(f"![图 {index}. {_figure_caption(path, language)}]({path})")
                 else:
-                    lines.append(f"![Figure {index}. {_figure_caption(path)}.]({path})")
+                    lines.append(f"![Figure {index}. {_figure_caption(path, language)}.]({path})")
 
     used = {key for text in sections.values() for match in CITATION.finditer(text)
             for key in (match[1] or match[2] or "").split(",") if key.strip()}
@@ -344,7 +367,8 @@ def _latex_prose(text):
     fragments = []
     end = 0
     for match in _LATEX_MARKUP.finditer(text):
-        fragments.append(_tex(text[end:match.start()]))
+        plain = _tex(text[end:match.start()])
+        fragments.append(re.sub(r"\n+", "\n\n", plain))
         if match["literal"]:
             value = match[0]
             fragments.append(r"\[" + value[2:-2] + r"\]" if value.startswith("$$") else value)
@@ -355,16 +379,18 @@ def _latex_prose(text):
             command = r"\textbf{" if match["bold"] else r"\emph{"
             fragments.append(command + _latex_prose(value) + "}")
         end = match.end()
-    fragments.append(_tex(text[end:]))
-    return "".join(fragments)
+    tail = _tex(text[end:])
+    fragments.append(re.sub(r"\n+", "\n\n", tail))
+    return "".join(fragments).strip()
 
 
-def _latex_table(label, caption, rows):
+def _latex_table(label, caption, rows, language="en"):
     columns, cells = _table_rows(rows)
     alignment = ">{\\raggedright\\arraybackslash}X" * len(columns)
     content = [" & ".join(map(_tex, row)) + r" \\" for row in [columns, *cells]]
+    suffix = "" if language == "zh" else "."
     return [r"\begin{table}[!htbp]", r"\centering", r"\small",
-            rf"\caption{{{_tex(caption)}.}}\label{{tab:{label}}}",
+            rf"\caption{{{_tex(caption)}{suffix}}}\label{{tab:{label}}}",
             rf"\begin{{tabularx}}{{\textwidth}}{{@{{}}{alignment}@{{}}}}",
             r"\toprule", content[0], r"\midrule", *content[1:], r"\bottomrule",
             r"\end{tabularx}", r"\end{table}"]
@@ -384,12 +410,15 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
             r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,natbib,hyperref,placeins}",
             r"\renewcommand{\abstractname}{摘要}",
             r"\renewcommand{\refname}{参考文献}",
+            r"\linespread{1.18}\selectfont",
+            r"\setlength{\parskip}{0.45em}",
         ])
     else:
         lines.append(r"\usepackage{iclr2025_conference}")
         if has_cjk:
             lines.append(r"\usepackage[UTF8,scheme=plain]{ctex}")
         lines.append(r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,placeins}")
+        lines.append(r"\setlength{\parskip}{0.35em}")
     author = "匿名作者" if chinese else "Anonymous authors"
     lines.extend([rf"\title{{{_tex(title)}}}", rf"\author{{{author}}}",
                   r"\begin{document}", r"\maketitle"])
@@ -403,14 +432,16 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
             if chinese:
                 lines.extend([
                     _tex(_primary_metric(results, "zh")),
+                    "",
                     r"表~\ref{tab:main} 汇总了主对比实验结果，表~\ref{tab:ablations} 报告了消融实验结果。",
                 ])
             else:
                 lines.extend([_tex(_primary_metric(results)),
+                              "",
                               r"Table~\ref{tab:main} summarizes the baseline comparisons. "
                               r"Table~\ref{tab:ablations} reports the ablations."])
             for label, caption, rows in _experiment_tables(results, language):
-                lines.extend(_latex_table(label, caption, rows))
+                lines.extend(_latex_table(label, caption, rows, language=language))
             if figures:
                 if chinese:
                     references = "、".join(rf"图~\ref{{fig:experiment-{n}}}"
@@ -420,10 +451,11 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
                     references = ", ".join(rf"Figure~\ref{{fig:experiment-{n}}}"
                                            for n in range(1, len(figures) + 1))
                     lines.append(f"The experiment plots are shown in {references}.")
+            suffix = "" if chinese else "."
             for index, path in enumerate(figures, start=1):
                 lines.extend([r"\begin{figure}[!htbp]", r"\centering",
                               rf"\includegraphics[width=0.92\linewidth]{{{figure_prefix}{path}}}",
-                              rf"\caption{{{_tex(_figure_caption(path))}.}}"
+                              rf"\caption{{{_tex(_figure_caption(path, language))}{suffix}}}"
                               rf"\label{{fig:experiment-{index}}}", r"\end{figure}"])
             lines.append(r"\FloatBarrier")
     lines.extend([r"\bibliographystyle{iclr2025_conference}", rf"\bibliography{{{bibliography}}}",
