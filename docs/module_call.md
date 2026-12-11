@@ -1,167 +1,103 @@
 # 模块调用链（module_call）
 
-- 基线：`main@9470a01c` + 闭环门禁整改（提交 `ba640b9`）
-- 入口：`python -m sci_agent run --topic "<topic>" --mode offline --output runs/<id>`
-- 目标：说明从 CLI 到 PDF 的实际调用顺序、数据流与落盘产物，不描述未实现的路径
+- 对应版本：JiuwenSwarm `main` 分支（最新全量升级版）
+- 入口：`python -m sci_agent run` / `python -m sci_agent web` / `python -m sci_agent doctor`
+- 目标：说明从 CLI / Web 启动到最终 PDF 输出的真实调用顺序、数据流与落盘产物
 
 ---
 
-## 一、入口与配置层
+## 一、入口、预设与编排层
 
 | 顺序 | 代码位置 | 行为 |
 |---|---|---|
-| 1 | `sci_agent/__main__.py:main` | 解析 `run` / `web` / `doctor` 三个子命令 |
-| 2 | `sci_agent/config.py:Config.__post_init__` | 校验 mode、timeout、文献来源互斥、预算字段 |
-| 3 | `sci_agent/config.py:Config.from_env` | 读取 `API_KEY`、`MAX_LLM_CALLS`、`MAX_TOTAL_TOKENS`，CLI 覆盖环境变量 |
-| 4 | `sci_agent/__main__.py:72-77` | 构造 `Config` 并调用 `ResearchOrchestrator.run(reserved=...)` |
-| 5 | `sci_agent/orchestrator.py:ResearchOrchestrator.__init__` | 绑定 `config`、`output`、可选注入的 `llm` |
-
-`--reserved-output` 时要求输出目录已存在且除 `console.log` 外为空；否则新建。
+| 1 | `sci_agent/__main__.py:main` | 解析 `run` / `web` / `doctor` 子命令与 `--resume` / `--start-from` / `--only-stage` / `--compile-pdf` 参数 |
+| 2 | `sci_agent/web.py` | 提供科研实验台 UI 与 REST API（`/api/presets`、`/api/settings`、`/api/runs`、`events`、`pause`/`supplement`/`resume`/`revise`、`bundle.zip`） |
+| 3 | `sci_agent/control.py` | 校验并持久化 `brief.json`、`stage_budgets.json`（`validate_stage_budgets` / `validate_hyperparams`），通过 `apply_preset(..., overwrite=False)` 保护自定义超参数 |
+| 4 | `sci_agent/config.py` | 校验 `mode`、`timeout`（默认 180s）、文献源互斥及调用/Token 上限，CLI 显式参数优先于 `brief.json` 与预设 |
+| 5 | `sci_agent/orchestrator.py:ResearchOrchestrator.run` | 按 7 个可续跑步骤依次编排并实时更新 `run_summary.json` 与 `events.jsonl` |
 
 ---
 
-## 二、运行编排层
-
-`ResearchOrchestrator.run` 维护 `run_summary.json`，并记录 `completed_stages`：
+## 二、七步骤主流水线调用链
 
 ```text
-ideation → experiments → writing → review → complete
+ideation → literature → method → experiments → analysis → writing → review → complete
 ```
 
-每个阶段完成时追加到 `completed_stages`。若 `writing` 已完成且
-`config.strict` 为假，后续阶段异常降级为 `status="degraded"`；
-前置阶段失败保持 `status="failed"` 并向上抛出。
-
-### 1. 选题
-
+### 1. 选题拆解与多源检索（`ideation`）
 ```text
-IdeationAgent(llm, skills, output).run(topic, live=..., literature_file=...)
-  ├─ Skills.load("ideation_and_novelty")          读取 sci_skills/ideation_and_novelty.md
-  ├─ llm.complete("search_terms", ...)            生成检索词
-  ├─ llm.complete("candidate_ideas", ...)         生成 3 个候选
-  ├─ llm.complete("novelty_search", ...)          文献检索
-  ├─ llm.complete("novelty_reflection", ...)      逐候选评分与引用
-  ├─ _validate_candidate(...)                     校验 evaluation_metric 与 min_delta
-  ├─ 无效 cite_keys → 携带合法键重试 1 次，仍无效则 raise ValueError
-  ├─ 排序后总分 < min_total_score(18) → raise ValueError
-  └─ 写出 idea.json、literature/papers.json、literature/search.json
+IdeationAgent.run(topic, live=..., sources=..., papers_per_source=..., pdf_fulltext_limit=..., pdf_excerpt_chars=...)
+  ├─ call_with_schema_retry("topic_breakdown")         → topic_breakdown.json
+  ├─ search("search_terms")                            → arXiv + OpenAlex(国际/中文) 联合检索 + PDF 精读
+  │                                                      写出 literature/papers.json、pdfs/*.pdf、search.json、references.bib
+  ├─ call_with_schema_retry("candidate_ideas")         → 裁剪文献上下文，生成 3 个互异候选
+  ├─ for candidate in candidates:
+  │    ├─ search("novelty_search")                     → 逐候选补搜查重并去重合并
+  │    └─ call_with_schema_retry("novelty_reflection") → 优先带 PDF 摘录与命中文献反思打分
+  └─ 排序 + 准入门禁 (>= 18)                           → idea.json
 ```
 
-返回 `(papers, idea)`，`idea` 内保留全部候选与选中项。
-
-### 2. 实验（BFTS）
-
+### 2. 文献综述审计与受保护过滤（`literature`）
 ```text
-ExperimentManager(llm, skills, output, timeout, budgets).run(idea)
+review_literature(...)  → literature/review.json（逐篇相关性/用途/局限）
+filter_literature(..., protected_keys=idea["cite_keys"]) → literature/filtered.json
+```
+
+### 3. 方法形式化规格（`method`）
+```text
+design_method(...) → 校验 steps / hyperparameters / baseline_map / ablation_map → method_spec.json
+```
+
+### 4. 四子阶段 BFTS 实验树搜索（`experiments`）
+```text
+ExperimentManager(llm, skills, output, timeout, budgets, selection_policy=...).run(idea, method_spec=...)
   for stage in [initial_impl, baseline_tuning, creative_research, ablation_and_plotting]:
     BestFirstTreeSearch.select(force_draft)
-      ├─ draft  / debug / improve
-      └─ probe_decision: go / pivot(强制下一轮 draft) / no_go(剪枝抛错)
-    llm.complete("experiment_<action>", ...)       返回 code 或 stop_stage
-    ExperimentManager._execute(node, code, metric)
-      └─ sandbox.execute(...)                      子进程执行，校验指标协议
-    阶段结束校验：
-      ├─ 初始 draft 全失败且无可 debug 叶 → status=pruned, reason=initial_drafts_failed
-      └─ creative_research 增益不足 → status=pruned, reason=min_delta_not_met
-  写出 bfts_tree.json、executions/<node>/、results.json、figures/
+      ├─ draft / debug / improve（支持 best_first 与 ucb_explore）
+      ├─ creative_research 达标前禁止 stop_stage 提前退出
+      └─ sandbox.execute(...)  → 清理旧节点目录 + 无密钥子进程运行 + 指标契约与 PNG 分辨率校验
+    阶段结束检查：
+      ├─ initial_drafts_failed 剪枝
+      └─ creative_research 增益门禁（gain > 0 或 >= min_delta）
+  复制冠军 results.json 与 figures/*.png，plotting.plot_tree() 生成 figures/search_tree.png
+  写出 bfts_tree.json、scripts/exp_n00*.py、executions/n00*/
 ```
 
-返回 `(results, figures, champion)`。
-
-### 3. 写作
-
+### 5. 确定性统计复算与结果分析（`analysis`）
 ```text
-WriteupAgent(llm, skills, output).write(idea, papers, tree, results, figures)
-  ├─ Skills.load("iclr_writeup")
-  ├─ 7 个章节：Abstract / Introduction / Related Work / Method /
-  │            Experiments & Results / Discussion & Limitations / Conclusion
-  ├─ llm.complete("write_section", ...)          逐章节生成
-  ├─ _validate_prose(...)                        校验引用键、图表路径、数字来源
-  ├─ _export()                                   写出 paper.md、paper.tex、references.bib
-  └─ _latex() / _markdown()                      按结果重建表格与图注
+summarize(results)       → 纯 Python 精确计算主指标增益、消融差距与 recorded_values 数字白名单
+analyze_results(...)     → LLM 深度解读 + 正则数字白名单校验 → analysis.json
 ```
 
-### 4. 首轮审查
-
+### 6. 七章节串联写作（`writing`）
 ```text
-ReviewerAgent(llm, skills, output).review(..., round_number=1)
-  ├─ 3 个独立视角：methodology / novelty / clarity
-  ├─ _meta_review(panel)
-  │   ├─ 按 (section, 归一化 issue) 去重并合并 recommendation
-  │   ├─ llm.complete("meta_review", ...)        返回 Decision
-  │   └─ enforce_decision_gate(...)              低分 Accept 被程序覆写
+WriteupAgent.write(...)
+  ├─ 依次撰写 7 章（Related Work / Method 保留 3000 字 PDF 摘录）
+  ├─ _validate_prose(...)  → 校验 cite_key 白名单，兼容 text/revised_text/content
+  └─ _export()             → 安装 ICLR 2025 样式，导出 paper.md、paper.tex、references.bib
+```
+
+### 7. 双轮三视角审稿、VLM 闭环与 PDF 编译（`review`）
+```text
+ReviewerAgent.review(..., round_number=1)
+  ├─ 3 视角独立初审 (methodology / novelty / clarity) + _meta_review + enforce_decision_gate
+  ├─ 可选 VLM visual_review → 检出的图表问题自动并入 Weaknesses
   └─ 写出 review/review_v1.json
+WriteupAgent.refine(..., round_number=1)               → review/draft.md、review/revision_diff.json
+ReviewerAgent.review(..., round_number=2, ensemble=review_ensemble_round2)
+  └─ 默认同样三视角集成 + enforce_decision_gate        → review/review_v2.json
+若未 Clean Accept 且仍有 Weaknesses → 第 2 轮 refine   → review/draft_v2.md、review/revision_diff_v2.json
+硬拒稿阻断 PDF 编译 (needs_revision)；否则 WriteupAgent.compile()（中文 xelatex / 英文 pdflatex，失败最多自动修 2 轮）→ paper.pdf、pdf_status.json
 ```
-
-### 5. 首轮返修
-
-```text
-WriteupAgent.refine(manuscript, review_v1["Weaknesses"], round_number=1)
-  ├─ 按 section 路由 weakness
-  ├─ llm.complete("revise_section", ...)
-  └─ 写出 review/draft.md、review/revision_diff.json
-```
-
-### 6. 二轮复审与二轮返修
-
-```text
-ReviewerAgent.review(..., round_number=2)
-  ├─ 单视角复审 + enforce_decision_gate
-  └─ 写出 review/review_v2.json
-
-if review_v2["Weaknesses"] and not clean_accept:
-    WriteupAgent.refine(revised, review_v2["Weaknesses"], round_number=2)
-      └─ 写出 review/draft_v2.md、review/revision_diff_v2.json（不覆盖首轮）
-```
-
-### 7. 质量门与编译
-
-```text
-hard_reject = "reject" in decision and "borderline" not in decision
-if hard_reject and config.compile_pdf:
-    pdf_status.json = {"status": "blocked_by_review", ...}
-    run_summary.status = "needs_revision"
-else:
-    WriteupAgent.compile(config.compile_pdf, config.timeout)
-      ├─ 检测 paper.tex 含 CJK → 优先 xelatex
-      ├─ 回退 pdflatex
-      └─ 写出 pdf_status.json
-```
-
-`run_summary.json` 同时记录 `review_decision`、`review_overall`、`quality_gate`。
 
 ---
 
-## 三、数据流
+## 三、全程可观测与审计账本
 
-```text
-topic
-  → papers (literature/papers.json)
-  → idea   (idea.json)
-  → tree   (bfts_tree.json)
-  → results(results.json) + figures(figures/*.png)
-  → manuscript(paper.md / paper.tex + references.bib)
-  → review_v1 → draft/revision_diff → review_v2 → draft_v2/revision_diff_v2
-  → pdf_status.json / run_summary.json
-```
-
-## 四、可观测点
-
-| 文件 | 内容 |
+| 文件 | 用途 |
 |---|---|
-| `run_summary.json` | status、completed_stages、champion、metric、review_decision、quality_gate |
-| `llm_calls.jsonl` | 每次调用的 stage、usage、耗时、rail_guard；预算超限事件记 `budget_exceeded` |
-| `skill_loads.jsonl` | 每次技能加载的 stage 与文件 |
-| `rail_trace.jsonl` | 消息冻结校验与调用护栏轨迹 |
-| `bfts_tree.json` | 每阶段 status、reason、stage_best_node 与节点树 |
-| `review/review_v*.json` | 分数、weaknesses、decision、`gate_overridden`（如有） |
-
-## 五、错误路径
-
-- 无 topic：`ValueError("A nonempty research topic is required")`
-- 选题总分不足：`ValueError`，不进入实验
-- 无效引用：重试 1 次后 `ValueError`
-- 探针 `no_go` / 初始 draft 全失败 / 增益不足：`RuntimeError` + `status="pruned"`
-- 预算超限：`BudgetExceededError`（`RuntimeError` 子类），`review_figures` 不吞
-- `writing` 之后失败：`status="degraded"`（非 strict）
-- 硬拒绝：`status="needs_revision"`，阻断 PDF
+| `run_summary.json` | 阶段完成度、主指标、Champion、审稿结论、质量门禁与 PDF 编译状态 |
+| `events.jsonl` | 增量推理与执行事件流（驱动 Web 控制台终端） |
+| `llm_calls.jsonl` | 每次调用的 stage、usage、耗时与 `budget_exceeded` 拦截记录 |
+| `rail_trace.jsonl` | openJiuwen `JiuwenRailGuard` 消息冻结 SHA-256 哈希与预算审计轨迹 |
+| `skill_loads.jsonl` | 每次阶段技能书加载记录 |

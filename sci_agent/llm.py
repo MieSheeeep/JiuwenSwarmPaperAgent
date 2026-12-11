@@ -567,15 +567,18 @@ def _experiment(payload):
         weights = (fixed, fixed)
     elif stage == "creative_research":
         if action == "improve":
-            clean = parent["proposed_auxiliary_weight_clean"]
-            noisy = parent["proposed_auxiliary_weight_noisy"]
+            clean = parent.get("proposed_auxiliary_weight_clean", 0.8)
+            noisy = parent.get("proposed_auxiliary_weight_noisy", 0.06)
             weights = (round(min(1.0, clean + 0.05), 4), round(max(0.01, noisy - 0.01), 4))
         else:
             weights = ((0.65, 0.15), (0.8, 0.06))[step % 2]
     else:
         if action == "improve":
             return {"action": "stop_stage"}
-        weights = (parent["proposed_auxiliary_weight_clean"], parent["proposed_auxiliary_weight_noisy"])
+        weights = (
+            parent.get("proposed_auxiliary_weight_clean", 0.8),
+            parent.get("proposed_auxiliary_weight_noisy", 0.06),
+        )
     metric_name = str((payload.get("metric_contract") or {}).get("name") or "mean top-k recall")
     source = _EXPERIMENT_SOURCE.read_text(encoding="utf-8")
     for original, replacement in (
