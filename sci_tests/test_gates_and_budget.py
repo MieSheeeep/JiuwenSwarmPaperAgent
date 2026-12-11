@@ -426,6 +426,7 @@ def _provider(usage):
 
 
 def test_llm_call_budget_blocks_extra_calls(monkeypatch, tmp_path):
+    monkeypatch.setenv("SCI_AGENT_DISABLE_JIUWEN_LLM", "1")
     monkeypatch.setattr(llm_module, "urlopen", _provider({"total_tokens": 20}))
     client = OpenAICompatibleLLM(
         Config(mode="live", api_key="k", model_name="m", max_llm_calls=1), tmp_path)
@@ -440,6 +441,7 @@ def test_llm_call_budget_blocks_extra_calls(monkeypatch, tmp_path):
 
 
 def test_llm_token_budget_uses_reported_usage(monkeypatch, tmp_path):
+    monkeypatch.setenv("SCI_AGENT_DISABLE_JIUWEN_LLM", "1")
     monkeypatch.setattr(llm_module, "urlopen", _provider({"total_tokens": 20}))
     client = OpenAICompatibleLLM(
         Config(mode="live", api_key="k", model_name="m", max_total_tokens=10), tmp_path)

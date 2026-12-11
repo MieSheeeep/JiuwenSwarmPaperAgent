@@ -134,6 +134,7 @@ def test_live_transport_drives_entire_pipeline(monkeypatch, tmp_path):
         arxiv_requests.append(request.full_url)
         return io.BytesIO(feed(entry("2401.00001v1", "Test evidence")))
 
+    monkeypatch.setenv("SCI_AGENT_DISABLE_JIUWEN_LLM", "1")
     monkeypatch.setattr(llm, "urlopen", provider)
     monkeypatch.setattr(literature, "urlopen", arxiv)
     monkeypatch.setattr(literature, "sleep", lambda delay: None)
@@ -192,6 +193,7 @@ def test_vision_request_sends_pngs_as_image_content(monkeypatch, tmp_path):
             "choices": [{"message": {"content": json.dumps({"findings": findings})}}],
         }).encode())
 
+    monkeypatch.setenv("SCI_AGENT_DISABLE_JIUWEN_LLM", "1")
     monkeypatch.setattr(llm, "urlopen", provider)
     answer = llm.OpenAICompatibleLLM(Config.from_env(), tmp_path).review_figures([image])
     assert answer == {"status": "ok", "model": "test-vision", "findings": findings}

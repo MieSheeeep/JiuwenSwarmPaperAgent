@@ -10,6 +10,7 @@ from .control import (LEGACY_STAGES, STAGE_TO_START, RunCancelled, RunPaused,
                       save_brief, validate_stage_budgets, write_json)
 from .events import EventBus, STAGE_PROGRESS
 from .ideation import IdeationAgent
+from .jiuwen_runtime import run_stage_workflow, runtime_capabilities
 from .literature import filter_literature, review_literature
 from .llm import OfflineMockLLM, OpenAICompatibleLLM
 from .method import design_method
@@ -154,6 +155,27 @@ class ResearchOrchestrator:
             return json.loads((self.output / relative).read_text(encoding="utf-8"))
 
         if resume:
+            if "review" in completed and not should_run("review"):
+                for key in ("quality_gate", "review_decision", "review_overall", "pdf_status"):
+                    if key in previous:
+                        summary[key] = previous[key]
+                if ("review_decision" not in summary or "review_overall" not in summary):
+                    if (self.output / "review/review_v2.json").is_file():
+                        review = load_json("review/review_v2.json")
+                        summary.setdefault("review_decision", review.get("decision") or review.get("Decision"))
+                        summary.setdefault("review_overall", review.get("overall"))
+                if "pdf_status" not in summary and (self.output / "pdf_status.json").is_file():
+                    summary["pdf_status"] = load_json("pdf_status.json")
+                pdf_status = summary.get("pdf_status") or {}
+                if pdf_status.get("decision"):
+                    summary.setdefault("review_decision", pdf_status["decision"])
+                decision = summary.get("review_decision") or ""
+                if (previous.get("status") == "needs_revision"
+                        or pdf_status.get("status") == "blocked_by_review"
+                        or is_hard_reject(decision)):
+                    summary["quality_gate"] = "blocked"
+                elif decision:
+                    summary.setdefault("quality_gate", "accepted" if is_accepted_decision(decision) else "borderline")
             bus.emit("resumed", "从断点继续生成",
                      f"已完成阶段：{', '.join(summary['completed_stages']) or '无'}",
                      progress_pct=summary["progress_pct"])
@@ -167,158 +189,215 @@ class ResearchOrchestrator:
             skills = Skills(self.output)
 
             checkpoint = lambda stage, substage="": check_control(self.output, stage)
-            if should_run("ideation"):
-                progress("ideation")
-                checkpoint("ideation")
-                sources = brief.get("literature_sources")
-                if not isinstance(sources, list) or not sources:
-                    sources = None
-                papers, idea = IdeationAgent(llm, skills, self.output).run(
-                    topic, live=config.mode == "live" or config.live_arxiv,
-                    literature_file=config.literature_file, brief=brief, sources=sources,
-                    papers_per_source=papers_per_source,
-                    pdf_fulltext_limit=pdf_fulltext_limit,
-                    pdf_excerpt_chars=pdf_excerpt_chars)
-                requested = brief.get("agent_axis", "auto")
-                if requested != "auto":
-                    idea["agent_axis"] = requested
-                    idea["topic_breakdown"]["agent_axis"] = requested
-                    dump(self.output / "idea.json", idea)
-                summary["paper_count"] = len(papers)
-                summary["agent_axis"] = idea["agent_axis"]
-                complete_stage("ideation", "topic_breakdown")
-            else:
-                idea = load_json("idea.json")
-                papers = load_json("literature/papers.json")
-                summary["paper_count"] = len(papers)
-                summary["agent_axis"] = idea.get("agent_axis")
+            state: dict = {}
 
-            if should_run("literature"):
-                progress("literature")
-                checkpoint("literature")
-                literature = review_literature(llm, skills, self.output, topic, papers,
-                                               source=idea["literature_source"],
-                                               language=language)
-                papers, filter_report = filter_literature(
-                    literature, papers, protected_keys=idea.get("cite_keys") or (),
-                    root=self.output)
-                summary["literature"] = {
-                    "paper_count": literature["paper_count"],
-                    "accepted": literature["accepted"],
-                    "verified": literature["verified"],
-                    "kept": len(papers), "dropped": len(filter_report["dropped"]),
-                }
-                complete_stage("literature")
-            else:
-                literature = load_json("literature/review.json")
-                filtered = (self.output / "literature/filtered.json")
-                if filtered.is_file():
-                    kept = set(json.loads(filtered.read_text(encoding="utf-8")).get("kept") or [])
-                    papers = [paper for paper in papers if paper["cite_key"] in kept] or papers
-                summary["literature"] = {
-                    "paper_count": literature.get("paper_count", len(papers)),
-                    "accepted": literature.get("accepted", 0),
-                    "verified": literature.get("verified", 0),
-                    "kept": len(papers), "dropped": 0,
-                }
-
-            if should_run("method"):
-                progress("method")
-                checkpoint("method")
-                method_spec = design_method(llm, skills, self.output, idea, papers,
-                                            literature, user_brief=user_brief)
-                summary["method_steps"] = len(method_spec["steps"])
-                complete_stage("method")
-            else:
-                method_spec = load_json("method_spec.json")
-                summary["method_steps"] = len(method_spec.get("steps", []))
-
-            if should_run("experiments"):
-                progress("experiments", "bfts")
-                checkpoint("experiments")
-                manager = ExperimentManager(llm, skills, self.output, config.timeout,
-                                            budgets, user_brief=user_brief,
-                                            selection_policy=selection_policy)
-                results, figures, champion = manager.run(idea, method_spec=method_spec)
-                summary.update(champion=champion, primary_metric=results["primary_metric"])
-                complete_stage("experiments", "method")
-            else:
-                results = load_json("results.json")
-                tree = load_json("bfts_tree.json")
-                champion = tree.get("champion")
-                figures = sorted(path.name for path in (self.output / "figures").glob("*.png"))
-                summary.update(champion=champion, primary_metric=results.get("primary_metric"))
-
-            if should_run("analysis"):
-                progress("analysis")
-                checkpoint("analysis")
-                analysis = analyze_results(llm, skills, self.output, idea, method_spec,
-                                           results, user_brief=user_brief)
-                summary["analysis_findings"] = len(analysis["findings"])
-                complete_stage("analysis")
-            else:
-                analysis = load_json("analysis.json")
-                summary["analysis_findings"] = len(analysis.get("findings", []))
-
-            paper_figures = [
-                f"figures/{Path(f).name}" for f in figures
-                if Path(f).name != "search_tree.png"
-            ]
-
-            if should_run("writing"):
-                progress("writing")
-                checkpoint("writing")
-                tree = load_json("bfts_tree.json")
-                writer = WriteupAgent(llm, skills, self.output)
-                manuscript = writer.write(idea, papers, tree, results, paper_figures,
-                                          method_spec=method_spec, analysis=analysis,
-                                          literature_review=literature,
-                                          user_brief=user_brief)
-                complete_stage("writing", "writing")
-            else:
-                manuscript = (self.output / "paper.md").read_text(encoding="utf-8")
-                tree = load_json("bfts_tree.json")
-                writer = WriteupAgent(llm, skills, self.output)
-                writer.title = " ".join(idea["title"].split())
-                writer.papers = papers
-                writer.language = language
-                writer.citation_keys = {paper["cite_key"] for paper in papers}
-                writer.context = {
-                    "idea": idea, "papers": papers, "results": results,
-                    "figures": paper_figures,
-                    "stage_winners": tree.get("stage_winners", {}),
-                    "method_spec": method_spec, "analysis": analysis,
-                    "literature_review": literature, "user_brief": user_brief or {},
-                    "language": language,
-                }
-                writer.sections = _sections_from_markdown(manuscript, language)
-
-            if should_run("review"):
-                progress("review", "review")
-                checkpoint("review")
-                reviewer = ReviewerAgent(llm, skills, self.output)
-                review = reviewer.review(manuscript, papers, results, paper_figures,
-                                         round_number=1, language=language)
-                revised = writer.refine(manuscript, review["Weaknesses"], round_number=1)
-                review_v2 = reviewer.review(revised, papers, results, paper_figures,
-                                            round_number=2, language=language,
-                                            ensemble=review_ensemble_round2)
-                decision = str(review_v2.get("decision", ""))
-                clean_accept = is_accepted_decision(decision)
-                if review_v2.get("Weaknesses") and not clean_accept:
-                    revised = writer.refine(revised, review_v2["Weaknesses"], round_number=2)
-                hard_reject = is_hard_reject(decision)
-                summary["review_decision"] = decision
-                summary["review_overall"] = review_v2.get("overall")
-                summary["quality_gate"] = ("blocked" if hard_reject else
-                                           "accepted" if clean_accept else "borderline")
-                if hard_reject and config.compile_pdf:
-                    summary["pdf_status"] = {"status": "blocked_by_review",
-                                             "decision": decision, "log": "pdf_status.json"}
-                    dump(self.output / "pdf_status.json", summary["pdf_status"])
+            def _run_ideation():
+                if should_run("ideation"):
+                    progress("ideation")
+                    checkpoint("ideation")
+                    sources = brief.get("literature_sources")
+                    if not isinstance(sources, list) or not sources:
+                        sources = None
+                    papers, idea = IdeationAgent(llm, skills, self.output).run(
+                        topic, live=config.mode == "live" or config.live_arxiv,
+                        literature_file=config.literature_file, brief=brief, sources=sources,
+                        papers_per_source=papers_per_source,
+                        pdf_fulltext_limit=pdf_fulltext_limit,
+                        pdf_excerpt_chars=pdf_excerpt_chars)
+                    requested = brief.get("agent_axis", "auto")
+                    if requested != "auto":
+                        idea["agent_axis"] = requested
+                        idea["topic_breakdown"]["agent_axis"] = requested
+                        dump(self.output / "idea.json", idea)
+                    summary["paper_count"] = len(papers)
+                    summary["agent_axis"] = idea["agent_axis"]
+                    complete_stage("ideation", "topic_breakdown")
                 else:
-                    summary["pdf_status"] = writer.compile(config.compile_pdf, config.timeout)
-                complete_stage("review", "writing")
+                    idea = load_json("idea.json")
+                    papers = load_json("literature/papers.json")
+                    summary["paper_count"] = len(papers)
+                    summary["agent_axis"] = idea.get("agent_axis")
+                state["idea"] = idea
+                state["papers"] = papers
+
+            def _run_literature():
+                idea = state["idea"]
+                papers = state["papers"]
+                if should_run("literature"):
+                    progress("literature")
+                    checkpoint("literature")
+                    literature = review_literature(llm, skills, self.output, topic, papers,
+                                                   source=idea["literature_source"],
+                                                   language=language)
+                    papers, filter_report = filter_literature(
+                        literature, papers, protected_keys=idea.get("cite_keys") or (),
+                        root=self.output)
+                    summary["literature"] = {
+                        "paper_count": literature["paper_count"],
+                        "accepted": literature["accepted"],
+                        "verified": literature["verified"],
+                        "kept": len(papers), "dropped": len(filter_report["dropped"]),
+                    }
+                    complete_stage("literature")
+                else:
+                    literature = load_json("literature/review.json")
+                    filtered = (self.output / "literature/filtered.json")
+                    if filtered.is_file():
+                        kept = set(json.loads(filtered.read_text(encoding="utf-8")).get("kept") or [])
+                        papers = [paper for paper in papers if paper["cite_key"] in kept] or papers
+                    summary["literature"] = {
+                        "paper_count": literature.get("paper_count", len(papers)),
+                        "accepted": literature.get("accepted", 0),
+                        "verified": literature.get("verified", 0),
+                        "kept": len(papers), "dropped": 0,
+                    }
+                state["papers"] = papers
+                state["literature"] = literature
+
+            def _run_method():
+                idea = state["idea"]
+                papers = state["papers"]
+                literature = state["literature"]
+                if should_run("method"):
+                    progress("method")
+                    checkpoint("method")
+                    method_spec = design_method(llm, skills, self.output, idea, papers,
+                                                literature, user_brief=user_brief)
+                    summary["method_steps"] = len(method_spec["steps"])
+                    complete_stage("method")
+                else:
+                    method_spec = load_json("method_spec.json")
+                    summary["method_steps"] = len(method_spec.get("steps", []))
+                state["method_spec"] = method_spec
+
+            def _run_experiments():
+                idea = state["idea"]
+                method_spec = state["method_spec"]
+                if should_run("experiments"):
+                    progress("experiments", "bfts")
+                    checkpoint("experiments")
+                    manager = ExperimentManager(llm, skills, self.output, config.timeout,
+                                                budgets, user_brief=user_brief,
+                                                selection_policy=selection_policy)
+                    results, figures, champion = manager.run(idea, method_spec=method_spec)
+                    summary.update(champion=champion, primary_metric=results["primary_metric"])
+                    complete_stage("experiments", "method")
+                else:
+                    results = load_json("results.json")
+                    tree = load_json("bfts_tree.json")
+                    champion = tree.get("champion")
+                    figures = sorted(path.name for path in (self.output / "figures").glob("*.png"))
+                    summary.update(champion=champion, primary_metric=results.get("primary_metric"))
+                state["results"] = results
+                state["figures"] = figures
+
+            def _run_analysis():
+                idea = state["idea"]
+                method_spec = state["method_spec"]
+                results = state["results"]
+                if should_run("analysis"):
+                    progress("analysis")
+                    checkpoint("analysis")
+                    analysis = analyze_results(llm, skills, self.output, idea, method_spec,
+                                               results, user_brief=user_brief)
+                    summary["analysis_findings"] = len(analysis["findings"])
+                    complete_stage("analysis")
+                else:
+                    analysis = load_json("analysis.json")
+                    summary["analysis_findings"] = len(analysis.get("findings", []))
+                state["analysis"] = analysis
+
+            def _run_writing():
+                idea = state["idea"]
+                papers = state["papers"]
+                literature = state["literature"]
+                method_spec = state["method_spec"]
+                results = state["results"]
+                analysis = state["analysis"]
+                paper_figures = [
+                    f"figures/{Path(f).name}" for f in state["figures"]
+                    if Path(f).name != "search_tree.png"
+                ]
+                state["paper_figures"] = paper_figures
+                if should_run("writing"):
+                    progress("writing")
+                    checkpoint("writing")
+                    tree = load_json("bfts_tree.json")
+                    writer = WriteupAgent(llm, skills, self.output)
+                    manuscript = writer.write(idea, papers, tree, results, paper_figures,
+                                              method_spec=method_spec, analysis=analysis,
+                                              literature_review=literature,
+                                              user_brief=user_brief)
+                    complete_stage("writing", "writing")
+                else:
+                    manuscript = (self.output / "paper.md").read_text(encoding="utf-8")
+                    tree = load_json("bfts_tree.json")
+                    writer = WriteupAgent(llm, skills, self.output)
+                    writer.title = " ".join(idea["title"].split())
+                    writer.papers = papers
+                    writer.language = language
+                    writer.citation_keys = {paper["cite_key"] for paper in papers}
+                    writer.context = {
+                        "idea": idea, "papers": papers, "results": results,
+                        "figures": paper_figures,
+                        "stage_winners": tree.get("stage_winners", {}),
+                        "method_spec": method_spec, "analysis": analysis,
+                        "literature_review": literature, "user_brief": user_brief or {},
+                        "language": language,
+                    }
+                    writer.sections = _sections_from_markdown(manuscript, language)
+                state["writer"] = writer
+                state["manuscript"] = manuscript
+
+            def _run_review():
+                papers = state["papers"]
+                results = state["results"]
+                paper_figures = state["paper_figures"]
+                writer = state["writer"]
+                manuscript = state["manuscript"]
+                if should_run("review"):
+                    progress("review", "review")
+                    checkpoint("review")
+                    reviewer = ReviewerAgent(llm, skills, self.output)
+                    review = reviewer.review(manuscript, papers, results, paper_figures,
+                                             round_number=1, language=language)
+                    revised = writer.refine(manuscript, review["Weaknesses"], round_number=1)
+                    review_v2 = reviewer.review(revised, papers, results, paper_figures,
+                                                round_number=2, language=language,
+                                                ensemble=review_ensemble_round2)
+                    decision = str(review_v2.get("decision", ""))
+                    clean_accept = is_accepted_decision(decision)
+                    if review_v2.get("Weaknesses") and not clean_accept:
+                        revised = writer.refine(revised, review_v2["Weaknesses"], round_number=2)
+                    hard_reject = is_hard_reject(decision)
+                    summary["review_decision"] = decision
+                    summary["review_overall"] = review_v2.get("overall")
+                    summary["quality_gate"] = ("blocked" if hard_reject else
+                                               "accepted" if clean_accept else "borderline")
+                    if hard_reject and config.compile_pdf:
+                        summary["pdf_status"] = {"status": "blocked_by_review",
+                                                 "decision": decision, "log": "pdf_status.json"}
+                        dump(self.output / "pdf_status.json", summary["pdf_status"])
+                    else:
+                        summary["pdf_status"] = writer.compile(config.compile_pdf, config.timeout)
+                    complete_stage("review", "writing")
+
+            wf_record = run_stage_workflow(
+                [
+                    ("ideation", _run_ideation),
+                    ("literature", _run_literature),
+                    ("method", _run_method),
+                    ("experiments", _run_experiments),
+                    ("analysis", _run_analysis),
+                    ("writing", _run_writing),
+                    ("review", _run_review),
+                ],
+                run_dir=self.output,
+            )
+            summary["jiuwen_runtime"] = {
+                **runtime_capabilities(),
+                "workflow_id": wf_record.get("workflow_id"),
+            }
         except RunPaused as exc:
             summary.update(status="paused", paused_stage=exc.stage,
                            progress_pct=summary.get("progress_pct", 0))

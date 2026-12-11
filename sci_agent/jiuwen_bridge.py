@@ -36,9 +36,12 @@ def _sdk_rails():
 
 
 def rail_capabilities():
+    from .jiuwen_runtime import runtime_capabilities
+
+    caps = runtime_capabilities()
     return {
         "jiuwen_rails": True,
-        "openjiuwen_sdk": importlib.util.find_spec("openjiuwen") is not None,
+        **caps,
     }
 
 

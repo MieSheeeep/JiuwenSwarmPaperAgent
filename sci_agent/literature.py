@@ -422,11 +422,12 @@ def _take_excerpt(page_texts, limit=EXCERPT_LIMIT):
 
 
 def _pdf_excerpt(path, limit=EXCERPT_LIMIT):
-    try:
-        import sys
+    import sys
 
-        injected = sys.modules.get("fitz")
-        if injected is not None and getattr(injected, "__file__", None) is None:
+    injected = sys.modules.get("fitz")
+    has_mock_fitz = injected is not None and getattr(injected, "__file__", None) is None
+    try:
+        if has_mock_fitz:
             fitz = injected
         else:
             try:

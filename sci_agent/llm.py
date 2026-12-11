@@ -11,6 +11,7 @@ from .context_budget import contains_cjk
 from .control import check_control
 from .events import EventBus
 from .jiuwen_bridge import JiuwenRailGuard
+from .jiuwen_runtime import JIUWEN_LLM_TRANSPORT, invoke_openjiuwen_llm
 
 
 class BudgetExceededError(RuntimeError):
@@ -169,7 +170,7 @@ class OpenAICompatibleLLM:
         data = None
         try:
             self.rail_guard.verify(audit.summary, body["messages"])
-            data = self._post_json(body, endpoint, api_key, stage)
+            data = self._post_json(body, endpoint, api_key, stage, event=event)
             event["usage"] = data.get("usage")
             self._record_usage(event["usage"])
             choice = data["choices"][0]
@@ -201,10 +202,17 @@ class OpenAICompatibleLLM:
                 with self.log.open("a", encoding="utf-8") as stream:
                     stream.write(json.dumps(event) + "\n")
 
-    def _post_json(self, body, endpoint, api_key, stage):
-        """Post one logical call with bounded retries; budget is charged once by _admit."""
+    def _post_json(self, body, endpoint, api_key, stage, *, event=None):
+        """Post one logical call via openJiuwen OpenAIModelClient when available, with urllib fallback."""
         attempt = 0
         payload = dict(body)
+        if event is not None:
+            event["transport"] = JIUWEN_LLM_TRANSPORT
+        oj_resp = invoke_openjiuwen_llm(payload, endpoint, api_key, timeout=self.config.timeout)
+        if oj_resp is not None:
+            return oj_resp
+        if event is not None:
+            event["transport"] = "urllib"
         while True:
             request = Request(endpoint, data=json.dumps(payload).encode("utf-8"),
                               headers={"Authorization": f"Bearer {api_key}",
