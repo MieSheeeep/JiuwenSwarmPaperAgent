@@ -43,6 +43,11 @@ TEX_ESCAPES = {
 }
 
 
+def _paper_figures(figures):
+    """Exclude platform-internal search-tree diagnostics from the manuscript."""
+    return [f for f in (figures or []) if Path(f).name != "search_tree.png"]
+
+
 class WriteupAgent:
     def __init__(self, llm, skills, root):
         self.llm = llm
@@ -54,7 +59,8 @@ class WriteupAgent:
         self.title = " ".join(idea["title"].split())
         self.papers = papers
         self.language = resolve_language(idea.get("topic", self.title), user_brief)
-        for figure in figures:
+        paper_figures = _paper_figures(figures)
+        for figure in paper_figures:
             if not FIGURE_PATH.fullmatch(figure) or not (self.root / figure).is_file():
                 raise ValueError(f"Invalid experiment figure: {figure}")
         nodes = {node["node_id"]: node for node in tree["nodes"]}
@@ -62,7 +68,7 @@ class WriteupAgent:
                       ("node_id", "parent_id", "stage", "action", "status", "primary_metric", "rationale")}
                      for node_id in tree["best_path"]]
         self.context = {"idea": trim_idea(idea), "papers": trim_papers(papers), "results": results,
-                        "figures": figures, "best_path": best_path,
+                        "figures": paper_figures, "best_path": best_path,
                         "stage_winners": tree["stage_winners"], "method_spec": method_spec,
                         "analysis": analysis, "literature_review": literature_review,
                         "user_brief": user_brief or {},
@@ -270,6 +276,7 @@ def _primary_metric(results, language="en"):
 
 def _markdown(title, sections, papers, results, figures, language="en"):
     chinese = language == "zh"
+    figures = _paper_figures(figures)
     lines = [f"# {title}"]
     for name, text in sections.items():
         heading = SECTION_TITLES_ZH.get(name, name) if chinese else name
@@ -356,16 +363,17 @@ def _latex_table(label, caption, rows):
     columns, cells = _table_rows(rows)
     alignment = ">{\\raggedright\\arraybackslash}X" * len(columns)
     content = [" & ".join(map(_tex, row)) + r" \\" for row in [columns, *cells]]
-    return [r"\begin{table*}[t]", r"\centering", r"\small",
+    return [r"\begin{table}[!htbp]", r"\centering", r"\small",
             rf"\caption{{{_tex(caption)}.}}\label{{tab:{label}}}",
             rf"\begin{{tabularx}}{{\textwidth}}{{@{{}}{alignment}@{{}}}}",
             r"\toprule", content[0], r"\midrule", *content[1:], r"\bottomrule",
-            r"\end{tabularx}", r"\end{table*}"]
+            r"\end{tabularx}", r"\end{table}"]
 
 
 def _latex(title, sections, results, figures, *, bibliography="references", figure_prefix="",
            language="en"):
     chinese = language == "zh"
+    figures = _paper_figures(figures)
     lines = [r"\documentclass{article}"]
     document_text = title + "\n".join(sections.values()) + str(results)
     has_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", document_text))
@@ -373,7 +381,7 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
         lines.extend([
             r"\usepackage[UTF8,scheme=plain]{ctex}",
             r"\usepackage{iclr2025_conference}",
-            r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,natbib,hyperref}",
+            r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,natbib,hyperref,placeins}",
             r"\renewcommand{\abstractname}{摘要}",
             r"\renewcommand{\refname}{参考文献}",
         ])
@@ -381,7 +389,7 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
         lines.append(r"\usepackage{iclr2025_conference}")
         if has_cjk:
             lines.append(r"\usepackage[UTF8,scheme=plain]{ctex}")
-        lines.append(r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs}")
+        lines.append(r"\usepackage{amsmath,amssymb,graphicx,tabularx,booktabs,placeins}")
     author = "匿名作者" if chinese else "Anonymous authors"
     lines.extend([rf"\title{{{_tex(title)}}}", rf"\author{{{author}}}",
                   r"\begin{document}", r"\maketitle"])
@@ -413,10 +421,11 @@ def _latex(title, sections, results, figures, *, bibliography="references", figu
                                            for n in range(1, len(figures) + 1))
                     lines.append(f"The experiment plots are shown in {references}.")
             for index, path in enumerate(figures, start=1):
-                lines.extend([r"\begin{figure}[tbp]", r"\centering",
-                              rf"\includegraphics[width=\linewidth]{{{figure_prefix}{path}}}",
+                lines.extend([r"\begin{figure}[!htbp]", r"\centering",
+                              rf"\includegraphics[width=0.92\linewidth]{{{figure_prefix}{path}}}",
                               rf"\caption{{{_tex(_figure_caption(path))}.}}"
                               rf"\label{{fig:experiment-{index}}}", r"\end{figure}"])
+            lines.append(r"\FloatBarrier")
     lines.extend([r"\bibliographystyle{iclr2025_conference}", rf"\bibliography{{{bibliography}}}",
                   r"\end{document}", ""])
     return "\n".join(lines)

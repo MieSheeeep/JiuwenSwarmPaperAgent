@@ -260,12 +260,17 @@ class ResearchOrchestrator:
                 analysis = load_json("analysis.json")
                 summary["analysis_findings"] = len(analysis.get("findings", []))
 
+            paper_figures = [
+                f"figures/{Path(f).name}" for f in figures
+                if Path(f).name != "search_tree.png"
+            ]
+
             if should_run("writing"):
                 progress("writing")
                 checkpoint("writing")
                 tree = load_json("bfts_tree.json")
                 writer = WriteupAgent(llm, skills, self.output)
-                manuscript = writer.write(idea, papers, tree, results, figures,
+                manuscript = writer.write(idea, papers, tree, results, paper_figures,
                                           method_spec=method_spec, analysis=analysis,
                                           literature_review=literature,
                                           user_brief=user_brief)
@@ -280,7 +285,7 @@ class ResearchOrchestrator:
                 writer.citation_keys = {paper["cite_key"] for paper in papers}
                 writer.context = {
                     "idea": idea, "papers": papers, "results": results,
-                    "figures": [f"figures/{Path(f).name}" for f in figures],
+                    "figures": paper_figures,
                     "stage_winners": tree.get("stage_winners", {}),
                     "method_spec": method_spec, "analysis": analysis,
                     "literature_review": literature, "user_brief": user_brief or {},
@@ -292,10 +297,10 @@ class ResearchOrchestrator:
                 progress("review", "review")
                 checkpoint("review")
                 reviewer = ReviewerAgent(llm, skills, self.output)
-                review = reviewer.review(manuscript, papers, results, figures,
+                review = reviewer.review(manuscript, papers, results, paper_figures,
                                          round_number=1, language=language)
                 revised = writer.refine(manuscript, review["Weaknesses"], round_number=1)
-                review_v2 = reviewer.review(revised, papers, results, figures,
+                review_v2 = reviewer.review(revised, papers, results, paper_figures,
                                             round_number=2, language=language,
                                             ensemble=review_ensemble_round2)
                 decision = str(review_v2.get("decision", ""))

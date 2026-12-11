@@ -64,8 +64,11 @@ def verify_run(root):
     latex = (root / "paper.tex").read_text(encoding="utf-8")
     assert any(r"\cite{" + paper["cite_key"] + "}" in latex for paper in papers)
     assert r"\bibliography{references}" in latex and r"\includegraphics" in latex
+    assert "search_tree.png" not in latex and r"\begin{table*}" not in latex
+    assert r"\begin{table}[!htbp]" in latex and r"\FloatBarrier" in latex
     assert "$s_i=" in latex and (root / "references.bib").is_file()
     markdown = (root / "paper.md").read_text(encoding="utf-8")
+    assert "search_tree.png" not in markdown
     assert all(f"## {section}" in markdown for section in SECTIONS)
     reviews = [read(root / "review" / f"review_v{version}.json") for version in (1, 2)]
     assert reviews[0]["scores"]["Overall"] < reviews[1]["scores"]["Overall"]
